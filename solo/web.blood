@@ -83,8 +83,15 @@ pub fn solo_hall(handle: u64, mut out: [u8]) -> u32 {
 pub fn solo_bless(handle: u64, power: f32) {
     let .Some(s) = std.hot.try_box_take<Solo>(handle) else { return }
     defer { std.hot.box_put<Solo>(handle, move s) }
-    let i = s.eye.id.to_u64()
-    s.world.souls[i].power = power
+    if s.playing { s.world.bless(s.eye.id, power) }
+}
+
+/// For checks and films, like `solo_bless`: brings a beast to the player.
+@export("solo_summon")
+pub fn solo_summon(handle: u64, kind: u32, kneel: u32) {
+    let .Some(s) = std.hot.try_box_take<Solo>(handle) else { return }
+    defer { std.hot.box_put<Solo>(handle, move s) }
+    if s.playing { s.world.summon(s.eye.id, kind.to_u8(), kneel != 0) }
 }
 
 priv fn copy(from: [u8], mut to: [u8]) -> u32 {

@@ -25,6 +25,13 @@ VORR, the Thirst, is our own god. No Warhammer names, symbols or quotes.
    the sea of blood rises around the altar. Succeed: you enter the Hall and the world starts again.
    Only players can ascend.
 
+7. **Beasts belong to nobody.** The last soul numbers of a world are beasts, so what kind each is follows from
+   its number and is never sent. Behemoths are named from the seed the same way. A beast can't be a player, rank
+   up or stand on the board, and 35% of its blood is lost.
+8. **A steed is taken, not given.** Below 40% health it kneels, and the blow that breaks it never kills it. The
+   rider moves; the steed is carried along at the rider's size. Both take 55% of a blow. Kill the steed and the
+   rider falls, stunned.
+
 ## Parts
 
 | folder | runs | what |

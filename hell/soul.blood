@@ -29,6 +29,25 @@ pub const DEATH: u8 = 8
 pub const BIRTH: u8 = 9
 /// Shedding a skin to become the next rank.
 pub const MOULT: u8 = 10
+/// The second blow of a chain, the last one, and the blow of somebody in the air.
+pub const BACKHAND: u8 = 11
+pub const CHOP: u8 = 12
+/// Running somebody down, on a steed or as one.
+pub const CHARGE: u8 = 13
+/// What beasts do with their mouths.
+pub const SPIT: u8 = 14
+pub const SPIN: u8 = 15
+
+pub fn is_blow(act: u8) -> bool { act == SWING || act == BACKHAND || act == CHOP || act == SPIN }
+
+/// Which blow comes next, from the last one, how long ago it ended, and whether its feet are off the
+/// ground. Browsers foresee this too.
+pub fn next_blow(last: u8, since: f32, b: Body, riding: bool) -> u8 {
+    // A step down isn't a leap.
+    if b.air && std.f32.abs(b.vz) > 2.5 && !riding { return SPIN }
+    if since > 0.4 { return SWING }
+    match last { SWING => BACKHAND, BACKHAND => CHOP, DASH => CHOP, _ => SWING }
+}
 
 /// Buttons a player or a mind can hold.
 pub const B_SWING: u8 = 1
@@ -37,6 +56,7 @@ pub const B_SLAM: u8 = 4
 pub const B_DASH: u8 = 8
 pub const B_RELIC: u8 = 16
 pub const B_JUMP: u8 = 32
+pub const B_RIDE: u8 = 64
 
 /// Relics. Only the weak can touch them.
 pub const NOTHING: u8 = 0
@@ -44,6 +64,9 @@ pub const NAIL: u8 = 1
 pub const MAW: u8 = 2
 pub const SKULL: u8 = 3
 pub const HORN: u8 = 4
+/// Not relics, but they fly like them.
+pub const GLOB: u8 = 5
+pub const WEB: u8 = 6
 
 /// Where a body is and how it moves. `z` is the soles of its feet.
 @derive(Copy)
@@ -124,21 +147,35 @@ pub fn hunger_of(power: f32) -> f32 { 0.0007 * power * power / (power + 500.0) }
 /// How fast a jump leaves the ground.
 pub fn leap_of(scale: f32) -> f32 { 8.6 + 0.5 * scale }
 
+/// How something moves: metres a second, how fast it changes its mind, how fast it turns, the highest
+/// step it takes, and half its width.
+@derive(Copy)
+pub struct Gait { pub speed: f32, pub grip: f32, pub turn: f32, pub climb: f32, pub girth: f32 }
+
+/// How much faster a demon is on somebody else's legs.
+pub const RIDING: f32 = 1.7
+
+/// A demon's gait, or a rider's. The fast turn wide.
+pub fn gait_of(scale: f32, haste: f32) -> Gait {
+    let wide: f32 = if haste >= RIDING { 0.42 } else { 1.0 }
+    Gait { speed: speed_of(scale) * haste, grip: (13.0 / std.f32.sqrt(scale) + 2.0) * wide, turn: 16.0 / std.f32.sqrt(scale), climb: climb_of(scale) * (if haste >= RIDING { 1.3 } else { 1.0 }), girth: std.f32.min(girth_of(scale), 1.6) }
+}
+
 /// Moves a body for `dt` seconds. Players' browsers run this too, to move without waiting for the
 /// arena, so it may only use what a browser knows.
-pub fn step_body(mut b: Body, w: Want, top: [u8], scale: f32, haste: f32, act: u8, dt: f32) {
-    let speed = speed_of(scale) * haste
-    let slow: f32 = if act == STUN || act == DEATH || act == BIRTH || act == MOULT { 0.0 } else if act == SWING { 0.62 } else if act == WAVE || act == THROW { 0.3 } else { 1.0 }
+pub fn step_body(mut b: Body, w: Want, top: [u8], g: Gait, act: u8, dt: f32) {
+    let speed = g.speed * (if act == CHARGE { 1.55 } else { 1.0 })
+    let slow: f32 = if act == STUN || act == DEATH || act == BIRTH || act == MOULT { 0.0 } else if act == SWING || act == BACKHAND { 0.62 } else if act == CHOP { 0.45 } else if act == SPIN { 0.8 } else if act == WAVE || act == THROW || act == SPIT { 0.3 } else if act == SLAM { 0.15 } else { 1.0 }
     // In the air, and in a dash, a body mostly keeps going.
-    let grip: f32 = if act == DASH { 1.5 } else if b.air { 2.2 } else { 13.0 / std.f32.sqrt(scale) + 2.0 }
+    let grip: f32 = if act == DASH { 1.5 } else if b.air { 2.2 } else { g.grip }
     let keep = std.f32.exp(-grip * dt)
     b.vx = w.mx * speed * slow + (b.vx - w.mx * speed * slow) * keep
     b.vy = w.my * speed * slow + (b.vy - w.my * speed * slow) * keep
-    if slow > 0.0 { b.yaw += turn(b.yaw, w.yaw) * (1.0 - std.f32.exp(-16.0 / std.f32.sqrt(scale) * dt)) }
+    if slow > 0.0 { b.yaw += turn(b.yaw, w.yaw) * (1.0 - std.f32.exp(-g.turn * dt)) }
 
     // Steps up to knee height are walked over. Anything steeper is a wall, tried one axis at a time.
-    let climb = climb_of(scale)
-    let r = std.f32.min(girth_of(scale), 1.6)
+    let climb = g.climb
+    let r = g.girth
     let nx = b.x + b.vx * dt
     if step_height(top, nx + (if b.vx > 0.0 { r } else { -r }), b.y) <= b.z + climb { b.x = nx } else { b.vx = 0.0 }
     let ny = b.y + b.vy * dt
@@ -188,6 +225,8 @@ pub const NOBODY: u32 = 0xffff_ffff
 
 @derive(Copy)
 pub struct Soul {
+    /// What it is, from its number. See beasts.blood.
+    pub kind: u8 = DEMON
     pub life: Life = .Gone
     pub body: Body = Body {}
     pub want: Want = Want {}
@@ -215,6 +254,19 @@ pub struct Soul {
     pub quiet: f32 = 0.0
     pub back: f32 = 0.0
     pub relic: u8 = NOTHING
+    /// Who it sits on, and who sits on it.
+    pub mount: u32 = NOBODY
+    pub rider: u32 = NOBODY
+    /// Seconds before it can be run down again.
+    pub trod: f32 = 0.0
+    /// The last blow it struck, and how long ago that ended.
+    pub last: u8 = IDLE
+    pub since: f32 = 9.0
+    /// Kills in quick succession, and when the last one was.
+    /// Whether its last want already asked for a steed: holding the key asks once.
+    pub asked: bool = false
+    pub streak: u32 = 0
+    pub fed: f32 = 0.0
     pub last_wave: u32 = 0
     pub grudges: [Grudge; 6] = [Grudge {}; 6]
     pub mind: Mind = Mind {}
@@ -229,11 +281,13 @@ pub struct Soul {
     pub lives: u8 = 0
 }
 
-pub fn Soul.max_hp(s: Soul) -> f32 { health_of(s.scale) }
+pub fn Soul.max_hp(s: Soul) -> f32 { health_of(s.scale) * (if s.kind == DEMON { 1.0 } else { breed(s.kind).hp }) }
 pub fn Soul.up(s: Soul) -> bool { s.life == Life.Alive }
-pub fn Soul.haste(s: Soul) -> f32 { if s.frenzy > 0.0 { 1.3 } else { 1.0 } }
+pub fn Soul.haste(s: Soul) -> f32 { haste_of(s.frenzy > 0.0, s.mount != NOBODY) }
+pub fn haste_of(frenzied: bool, riding: bool) -> f32 { (if frenzied { 1.3 } else { 1.0 }) * (if riding { RIDING } else { 1.0 }) }
 
 fn Soul.begin(mut s: Soul, act: u8) {
+    if is_blow(s.act) || s.act == DASH { s.last = s.act; s.since = 0.0 }
     s.act = act
     s.act_t = 0.0
     s.struck = false

@@ -64,10 +64,13 @@ test "everyone near is seen where they are" {
     assert p.view.name(p.eye.id) == "you"
 }
 
-test "running ahead of the arena ends where the arena does" {
-    // Alone, as being shoved can't be foreseen. Every word takes four ticks each way.
-    let p = meet(2, 0)
-    for i in 0..2u64 { if i != p.eye.id.to_u64() { p.world.souls[i].life = royale.hell.Life.Gone; p.world.souls[i].back = 100000.0 } }
+/// Everybody but the player is gone, and stays away.
+priv fn Pair.empty(mut p: Pair) {
+    for i in 0..p.world.souls.len() { if i != p.eye.id.to_u64() { p.world.souls[i].life = royale.hell.Life.Gone; p.world.souls[i].back = 100000.0 } }
+}
+
+/// Runs about with every word taking four ticks each way, and gives the farthest the page was ever off.
+priv fn Pair.drift(mut p: Pair, busy: bool) -> f32 {
     let up: Vec<Vec<u8>> = []
     let down: Vec<Vec<u8>> = []
     let stick: [f32; 6] = [0.3, 1.0, 0.01, 0.0, 0.0, 0.0]
@@ -79,7 +82,8 @@ test "running ahead of the arena ends where the arena does" {
         down.push(bytes(out))
         if t >= 4 { p.view.heard(down[t - 4]) }
         if p.view.ready {
-            stick[4] = if t % 90 == 60 { royale.hell.B_JUMP.to_f32() } else if t % 90 == 20 { royale.hell.B_DASH.to_f32() } else { 0.0 }
+            let button = if !busy { 0u8 } else { match t % 90 { 60 => royale.hell.B_JUMP, 20 => royale.hell.B_DASH, 35 | 36 | 37 | 38 | 39 | 40 => royale.hell.B_SWING, _ => 0u8 } }
+            stick[4] = button.to_f32()
             p.view.play(royale.hell.TICK, stick)
             let said = std.bytes.Bytes.new()
             p.view.act(mut said)
@@ -89,8 +93,62 @@ test "running ahead of the arena ends where the arena does" {
         p.view.move_all(royale.hell.TICK)
         if t > 200 { worst = std.f32.max(worst, std.f32.sqrt(p.view.me.ex * p.view.me.ex + p.view.me.ey * p.view.me.ey)) }
     }
+    worst
+}
+
+test "running ahead of the arena ends where the arena does" {
+    // Alone, as being shoved can't be foreseen.
+    let p = meet(2, 0)
+    p.empty()
     // A dash is only seen when the arena says so; the rest is foreseen.
-    assert worst < 3.0
+    assert p.drift(true) < 3.0
+}
+
+test "and so does riding" {
+    let p = meet(200, 0)
+    p.empty()
+    // Until it has risen.
+    for _ in 0..60u64 { p.world.step() }
+    p.world.summon(p.eye.id, royale.hell.STEED, true)
+    let ask = std.bytes.Bytes.new()
+    royale.hell.write_want(royale.hell.Want { buttons: royale.hell.B_RIDE }, 1, mut ask)
+    let me = p.eye.id.to_u64()
+    for i in 0..200u64 { if p.world.souls[i].kind == royale.hell.STEED && p.world.souls[i].up() { p.world.souls[me].body = p.world.souls[i].body } }
+    p.world.step()
+    p.world.hear(p.eye.id, ask.view_of())
+    p.world.step()
+    let steed = p.world.souls[me].mount
+    assert steed != royale.hell.NOBODY
+    // Without a charge, which like a dash is only seen when the arena says so and would hide a wrong speed.
+    assert p.drift(false) < 0.2
+    assert p.view.me.mount == steed && p.view.seen[steed.to_u64()].rider == p.eye.id
+    // Both are drawn, one on top of the other.
+    let out: Vec<f32> = Vec.filled(16 * 100, 0.0f32)
+    let fx: Vec<f32> = []
+    p.view.aim(1.0, 800.0, 600.0, 0.016)
+    let counts = p.view.demons(1.0, mut out, mut fx)
+    let steeds: u64 = 0
+    for k in 32..36u64 { steeds += counts[k] }
+    assert steeds == 1
+    let at = [[0.0f32; 3], [0.0f32; 3]]
+    for k in 0..2u64 { for j in 0..3u64 { at[k][j] = out[k * 16 + j] } }
+    assert at[0][0] == at[1][0] && at[0][1] == at[1][1] && at[0][2] > at[1][2] + 0.3
+}
+
+test "what is spat lands where the arena says" {
+    let p = meet(2, 0)
+    p.empty()
+    for _ in 0..4u64 { p.tick() }
+    let g = p.world.ground.top
+    for k in 0..12u64 {
+        let (sin, cos) = std.f32.sin_cos(k.to_f32() * 0.5)
+        let go = 6.0 + 3.0 * k.to_f32()
+        let z = royale.hell.height(g, 256.0, 200.0) + 3.0
+        let (vx, vy, vz) = royale.hell.arc(g, 256.0, 200.0, z, k.to_f32() * 0.5, go)
+        let t = 0.75 + go * 0.028
+        assert std.f32.abs(vx * t - cos * go) < 0.01 && std.f32.abs(vy * t - sin * go) < 0.01
+        assert std.f32.abs(z + vz * t - 10.0 * t * t - royale.hell.height(g, 256.0 + cos * go, 200.0 + sin * go)) < 0.05
+    }
 }
 
 priv fn bytes(b: std.bytes.Bytes) -> Vec<u8> {
@@ -114,6 +172,12 @@ test "a lying arena can't break the page" {
         p.view.heard(junk.view_of())
         p.view.move_all(0.016)
         p.view.move_bits(0.016)
+        let out: Vec<f32> = Vec.filled(16 * 100, 0.0f32)
+        let fx: Vec<f32> = []
+        let cubes: Vec<f32> = []
+        p.view.aim(1.0, 800.0, 600.0, 0.016)
+        let _ = p.view.demons(1.0, mut out, mut fx)
+        p.view.glow(mut fx, mut cubes)
     }
     assert p.view.bits.len() <= MOST_BITS
     let b = p.view.me.body

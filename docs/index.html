@@ -80,11 +80,20 @@ button.main:hover { background: #ff3b2c }
 #sub { font-size: 15px; margin-top: 8px }
 #prayer { position: absolute; left: 50%; top: 12%; width: min(420px, 60vw); transform: translateX(-50%); display: none }
 .praying #prayer { display: block } #prayer i { background: linear-gradient(#ffd27a, #e05a14); transform: scaleX(var(--rite)) }
+#foebox { position: absolute; left: 50%; top: 14px; width: min(560px, 46vw); transform: translateX(-50%); text-align: center; display: none }
+#foebox .bar { height: 9px } #foebox i { background: linear-gradient(#ffb04a, #b0280c); transform: scaleX(var(--foe)) }
+#foe { color: #ffc65c; text-shadow: 0 0 18px #000, 0 2px 0 #2a0505; font-size: clamp(16px, 2.4vw, 28px) }
+.hunted:not(.praying) #foebox { display: block }
+#ride { border-color: #a8701c; color: #ffc65c }
+[data-ride="1"] #ride, [data-ride="2"] #ride { opacity: 1 }
+[data-ride="1"] #ride { animation: beg .5s infinite alternate } @keyframes beg { to { background: #a8701c; color: #fff } }
+#steed { display: none } [data-ride="2"] #steed { display: block } #steed i { background: linear-gradient(#ffb04a, #b0480c); transform: scaleX(var(--steed)) }
 #aim { position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2px; border-radius: 50%; background: var(--bone); opacity: .75 }
 #heads div { position: absolute; left: 0; top: 0; font-size: 11px; width: 0 }
 #heads b { position: absolute; bottom: 6px; transform: translateX(-50%); white-space: nowrap; font-weight: 400; color: #e0b8a8 }
 #heads .player b { color: #fff; font-weight: 700 }
 #heads .r4 b, #heads .r5 b, #heads .r6 b { color: #ff5a45; font: 17px/1 Anton, Impact, sans-serif; text-transform: uppercase }
+#heads .r7 b { color: #ffc65c; font: 22px/1 Anton, Impact, sans-serif; text-transform: uppercase }
 #heads i { position: absolute; bottom: 0; left: -26px; width: 52px; height: 3px; background: linear-gradient(90deg, var(--red) calc(var(--hp) * 100%), #000a 0) }
 #stats { position: fixed; left: 8px; bottom: 6px; font-size: 11px; color: #fff; text-shadow: 0 1px 2px #000; pointer-events: none }
 
@@ -97,7 +106,8 @@ button.main:hover { background: #ff3b2c }
 #thumbs [data-push="2"] { right: 118px; bottom: 24px } #thumbs [data-push="32"] { right: 116px; bottom: 98px }
 #thumbs [data-push="4"] { right: 38px; bottom: 136px } #thumbs [data-push="8"] { right: 188px; bottom: 58px }
 #thumbs [data-push="16"] { right: 112px; bottom: 172px; border-color: #ffc65c; color: #ffc65c }
-[data-relic="0"] #thumbs [data-push="16"], [data-rank="0"] #thumbs [data-push="2"], [data-rank="1"] #thumbs [data-push="2"], [data-rank="0"] #thumbs [data-push="4"], [data-rank="1"] #thumbs [data-push="4"], [data-rank="2"] #thumbs [data-push="4"] { display: none }
+#thumbs [data-push="64"] { right: 190px; bottom: 132px; border-color: #ffc65c; color: #ffc65c }
+[data-ride="0"] #thumbs [data-push="64"], [data-relic="0"] #thumbs [data-push="16"], [data-rank="0"] #thumbs [data-push="2"], [data-rank="1"] #thumbs [data-push="2"], [data-rank="0"] #thumbs [data-push="4"], [data-rank="1"] #thumbs [data-push="4"], [data-rank="2"] #thumbs [data-push="4"] { display: none }
 #pause { position: fixed; display: none; right: max(12px, env(safe-area-inset-right)); padding: 8px 12px; z-index: 2 }
 @media (pointer: coarse) {
   [data-state=play] #thumbs, [data-state=play] #pause { display: block }
@@ -111,6 +121,10 @@ button.main:hover { background: #ff3b2c }
   #me { width: auto; left: 12px; right: 130px; transform: none; text-align: left } #side { top: 92px }
 }
 
+/* A behemoth's bar goes under the player's own, and the menu button clear of the thumbs. */
+@media (pointer: coarse) { #foebox { top: calc(max(10px, env(safe-area-inset-top)) + 54px); width: min(300px, 32vw) } #foe { font-size: 15px } #foebox .bar { height: 6px } }
+@media (pointer: coarse) and (orientation: portrait) { #foebox { left: 12px; right: 130px; width: auto; transform: none } .hunted #side { top: 116px } }
+@media (pointer: coarse) and (orientation: landscape) { #pause { top: max(12px, env(safe-area-inset-top)); right: calc(max(12px, env(safe-area-inset-right)) + 120px) } }
 @media (max-height: 480px) { #menu .say { margin: 10px 0 12px; font-size: 13px; max-width: 62ch } #menu form, #menu .row { margin-bottom: 7px } .links { margin-top: 4px } }
 
 dialog { margin: auto; width: min(620px, calc(100vw - 32px)); max-height: 80vh; background: #120405; color: var(--bone); border: 1px solid #6b2620; padding: 28px }
@@ -128,16 +142,17 @@ dialog p { margin: 10px 0 16px; color: var(--dim) }
   <div id="aim"></div>
   <div id="side"><ol id="lords"></ol><div id="notes" role="log"></div></div>
   <canvas id="map" width="160" height="160"></canvas><div id="crowd"></div>
+  <div id="foebox"><div id="foe" class="big"></div><div class="bar"><i></i></div></div>
   <div id="prayer"><div class="bar"><i></i></div></div>
   <div id="shout"><div id="title" class="big"></div><div id="sub"></div></div>
   <div id="me">
     <div class="line"><span id="rank" class="big"></span><span id="next"></span><span id="blood" class="big"></span></div>
-    <div class="bar"><i></i></div><div class="bar thin"><i></i></div>
-    <div class="arts"><span id="dash">shift dash</span><span id="wave">right click wave</span><span id="slam">E slam</span><span id="has">Q <b id="relic"></b></span></div>
+    <div class="bar"><i></i></div><div class="bar thin"><i></i></div><div class="bar thin" id="steed"><i></i></div>
+    <div class="arts"><span id="dash">shift dash</span><span id="wave">right click wave</span><span id="slam">E slam</span><span id="ride">R ride</span><span id="has">Q <b id="relic"></b></span></div>
   </div>
 </div>
 <div id="thumbs"><div id="ring"><div id="knob"></div></div>
-  <button data-push="1">Axe</button><button data-push="2">wave</button><button data-push="32">jump</button><button data-push="4">slam</button><button data-push="8">dash</button><button data-push="16">relic</button>
+  <button data-push="1">Axe</button><button data-push="2">wave</button><button data-push="32">jump</button><button data-push="4">slam</button><button data-push="8">dash</button><button data-push="16">relic</button><button data-push="64">ride</button>
 </div>
 <button id="pause">menu</button>
 <main id="menu">
@@ -151,7 +166,7 @@ dialog p { margin: 10px 0 16px; color: var(--dim) }
 <section id="paused">
   <h2>Hell goes on</h2>
   <div class="row"><button id="back" class="main">Go back in</button><button class="hall">hall of gods</button><button class="mute"></button><button id="leave">leave</button></div>
-  <dl class="keys"><dt>WASD</dt><dd>run</dd><dt>click</dt><dd>swing the axe</dd><dt>right click, F</dt><dd>blood wave, from Devil</dd><dt>E</dt><dd>leap and slam, from Tyrant</dd><dt>Shift</dt><dd>dash</dd><dt>Space</dt><dd>jump</dd><dt>Q</dt><dd>use a relic</dd><dt>wheel</dt><dd>nearer, farther</dd></dl>
+  <dl class="keys"><dt>WASD</dt><dd>run</dd><dt>click</dt><dd>axe: hold for three blows, the last is the worst; in the air, spin</dd><dt>right click, F</dt><dd>blood wave, from Devil</dd><dt>E</dt><dd>leap and slam, from Tyrant</dd><dt>R</dt><dd>ride a steed that kneels, or get off</dd><dt>Shift</dt><dd>dash, or charge on a steed</dd><dt>Space</dt><dd>jump</dd><dt>Q</dt><dd>use a relic</dd><dt>wheel</dt><dd>nearer, farther</dd></dl>
 </section>
 <dialog id="hall"><h2>Hall of gods</h2><p id="nogods">Nobody has done it here yet.</p><ol id="gods"></ol><form method="dialog"><button>close</button></form></dialog>
 <div id="fail" role="alert" hidden></div>

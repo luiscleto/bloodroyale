@@ -185,7 +185,7 @@ test "every world lets a beast walk to the altar from all sides" {
                 let dy = 256.0 - b.y
                 let d = std.f32.sqrt(dx * dx + dy * dy)
                 if t % 30 == 0 && !b.air { b.vz = 9.0; b.air = true }
-                step_body(mut b, Want { mx: dx / d, my: dy / d }, g.top, 1.0, 1.0, IDLE, TICK)
+                step_body(mut b, Want { mx: dx / d, my: dy / d }, g.top, gait_of(1.0, 1.0), IDLE, TICK)
             }
         }
         assert reached >= 14
@@ -199,7 +199,7 @@ test "cliffs that stop a beast don't stop a titan" {
         let b = Body { x: 250.0, y: 256.0, z: 10.0 }
         for t in 0..300u64 {
             if t % 40 == 0 && !b.air { b.vz = leap_of(big); b.air = true }
-            step_body(mut b, Want { mx: 1.0 }, top, big, 1.0, IDLE, TICK)
+            step_body(mut b, Want { mx: 1.0 }, top, gait_of(big, 1.0), IDLE, TICK)
         }
         assert (b.x > 270.0) == (big > 2.0)
     }
@@ -241,4 +241,106 @@ priv fn nudge(x: u16, mut dice: Dice) -> u16 {
     if roll == 0 { return dice.below(65536).to_u16() }
     if roll == 1 { return std.num.clamp(x.to_i64() + dice.below(260).to_i64() - 130, 0, 65535).to_u16() }
     x
+}
+
+/// A demon next to something else, on the altar.
+priv fn beside(kind: u8, scale: f32) -> World {
+    let w = duel()
+    w.souls[1] = Soul { kind, life: .Alive, scale, power: 10.0, body: Body { x: 257.5, y: 256.0, z: w.souls[0].body.z } }
+    w.souls[1].hp = w.souls[1].max_hp()
+    w
+}
+
+test "a steed breaks before it dies, carries whoever takes it, and throws them when it is killed" {
+    let w = beside(STEED, 1.4)
+    // However hard the blow.
+    w.hurt(1, 0, 100000.0, 0.0, 0.0, 0.0)
+    assert w.souls[1].up() && w.souls[1].act == STUN
+    w.sort()
+    w.ride(0)
+    assert w.souls[0].mount == 1 && w.souls[1].rider == 0
+    // Its rider can't hurt it, and it goes where the rider goes, at the rider's size.
+    let had = w.souls[1].hp
+    w.souls[1].guard = 0.0
+    w.hurt(1, 0, 50.0, 0.0, 0.0, 0.0)
+    assert w.souls[1].hp == had
+    w.souls[0].scale = 4.0
+    w.souls[0].power = 260.0
+    w.souls[0].rank = HORROR
+    w.souls[0].hp = w.souls[0].max_hp()
+    for _ in 0..90u64 { w.souls[0].want = Want { mx: 1.0 }; w.step() }
+    assert w.souls[1].scale > 3.0
+    assert far(w.souls[0].body, w.souls[1].body) < 0.01
+    w.souls[1].guard = 0.0
+    w.hurt(1, NOBODY, 100000.0, 0.0, 0.0, 0.0)
+    assert !w.souls[1].up() && w.souls[1].rider == NOBODY
+    assert w.souls[0].mount == NOBODY && w.souls[0].act == STUN && w.souls[0].up()
+}
+
+test "holding the ride key asks once" {
+    let w = beside(STEED, 1.4)
+    w.hurt(1, 0, 100000.0, 0.0, 0.0, 0.0)
+    let held = std.bytes.Bytes.new()
+    write_want(Want { buttons: B_RIDE }, 1, mut held)
+    for _ in 0..40u64 { w.hear(0, held.view_of()); w.step() }
+    assert w.souls[0].mount == 1
+}
+
+test "one death ends a ride for both" {
+    let w = beside(STEED, 1.4)
+    w.hurt(1, 0, 100000.0, 0.0, 0.0, 0.0)
+    w.sort()
+    w.ride(0)
+    w.kill(0, NOBODY)
+    assert w.souls[1].rider == NOBODY && w.souls[1].up() && w.souls[0].mount == NOBODY
+}
+
+test "blows come in threes, and a leap turns the next into a spin" {
+    let b = Body {}
+    assert next_blow(IDLE, 9.0, b, false) == SWING
+    assert next_blow(SWING, 0.1, b, false) == BACKHAND
+    assert next_blow(BACKHAND, 0.1, b, false) == CHOP
+    assert next_blow(CHOP, 0.1, b, false) == SWING
+    assert next_blow(SWING, 1.0, b, false) == SWING
+    assert next_blow(DASH, 0.1, b, false) == CHOP
+    let up = Body { air: true, vz: 5.0 }
+    assert next_blow(SWING, 0.1, up, false) == SPIN
+    assert next_blow(SWING, 0.1, up, true) == BACKHAND
+}
+
+test "beasts are where their numbers say, and are never handed to a player" {
+    let w = World.new(9, 2500)
+    let n: [u64; 8] = [0; 8]
+    for s in w.souls { n[s.kind.to_u64()] += 1 }
+    assert n[DEMON.to_u64()] > 2200
+    assert n[HOUND.to_u64()] > n[STEED.to_u64()] && n[STEED.to_u64()] > n[BLOAT.to_u64()] && n[BLOAT.to_u64()] > n[WIDOW.to_u64()]
+    for k in 5..8u64 { assert n[k] == 1 }
+    for _ in 0..200u64 { let .Some(id) = w.join("x") else { break }; assert !w.souls[id.to_u64()].beast() }
+}
+
+test "a behemoth's blood is shared by those who brought it down, and it isn't on the board" {
+    let w = beside(COLOSSUS, 8.0)
+    w.souls[1].power = 1300.0
+    w.souls[1].rank = 5
+    w.souls[0].power = 5.0
+    w.rank()
+    assert w.board[0] == 0
+    w.sort()
+    assert w.giants.len() == 1
+    let near: Vec<u32> = []
+    w.near(250.0, 256.0, 1.0, mut near)
+    assert near.contains(1)
+    w.hurt(1, 0, 1000000.0, 0.0, 0.0, 0.0)
+    assert !w.souls[1].up()
+    assert w.souls[0].power > 700.0 && w.souls[0].power < 1000.0
+}
+
+test "fire burns its victims but not whoever lit it, and goes out" {
+    let w = duel()
+    w.burn(0, w.souls[0].body.x + 1.5, 256.0, 2.5, 1.0, 5.0)
+    for i in 0..2u64 { w.souls[i].hp = w.souls[i].max_hp() }
+    let had = w.souls[1].hp
+    for _ in 0..45u64 { w.step() }
+    assert w.souls[1].hp < had && w.souls[0].hp >= w.souls[0].max_hp() - 0.01
+    assert w.fires.len() == 0
 }

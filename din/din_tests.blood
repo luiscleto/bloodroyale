@@ -6,9 +6,9 @@ priv fn is_loop(i: u32) -> bool {
 }
 
 test "count and out-of-range" {
-    assert count() == 21
+    assert count() == 23
     assert RATE == 32000
-    assert play(21).is_empty()
+    assert play(23).is_empty()
     assert play(99).is_empty()
 }
 

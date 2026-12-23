@@ -43,7 +43,7 @@ pub fn view_act(handle: u64, mut out: [u8]) -> u32 {
 pub fn view_frame(handle: u64, now: [f32], mut uni: [f32], mut land: [f32], mut souls: [f32], mut cubes: [f32], mut fx: [f32], mut cues: [f32], mut said: [f32]) {
     let .Some(v) = std.hot.try_box_take<View>(handle) else { return }
     defer { std.hot.box_put<View>(handle, move v) }
-    if !v.ready || now.len() < 11 || uni.len() < 96 || said.len() < 72 { if said.len() > 24 { said[24] = 0.0 }; return }
+    if !v.ready || now.len() < 11 || uni.len() < 96 || said.len() < 100 { if said.len() > 24 { said[24] = 0.0 }; return }
     let dt = std.f32.clamp(now[0], 0.001, 0.1)
     let part = std.f32.clamp(now[1], 0.0, 1.0)
     v.quality = std.f32.clamp(now[4], 0.0, 1.0)
@@ -74,7 +74,7 @@ pub fn view_frame(handle: u64, now: [f32], mut uni: [f32], mut land: [f32], mut 
     v.cues.clear()
 
     let m = v.me
-    for k in 0..28u64 { said[40 + k] = counts[k].to_f32() }
+    for k in 0..56u64 { said[40 + k] = counts[k].to_f32() }
     said[4] = (n_cubes / CUBE_FLOATS).to_f32()
     said[5] = seen.to_f32()
     said[6] = shade.to_f32()
@@ -103,6 +103,10 @@ pub fn view_frame(handle: u64, now: [f32], mut uni: [f32], mut land: [f32], mut 
     said[27] = v.alive.to_f32()
     said[28] = v.players.to_f32()
     said[29] = if v.priest == v.id { 1.0 } else { 0.0 }
+    said[30] = if m.mount != royale.hell.NOBODY { 2.0 } else if v.offer != royale.hell.NOBODY { 1.0 } else { 0.0 }
+    said[31] = if v.foe != royale.hell.NOBODY { v.seen[v.foe.to_u64()].hp } else { -1.0 }
+    said[32] = if m.mount != royale.hell.NOBODY { v.seen[m.mount.to_u64()].hp } else { 0.0 }
+    said[33] = m.streak.to_f32()
 }
 
 /// Embers that hang in the air wherever the camera is.
@@ -169,7 +173,7 @@ pub fn view_map(handle: u64, side: u32, mut px: [u32]) {
             px[y * n + x] = c
         }
     }
-    for s in v.seen { if s.known && s.act != royale.hell.DEATH { v.dot_map(mut px, n, s.x, s.y, wide, if s.look & L_PLAYER != 0 { 0xfff0f0f0 } else if s.rank > v.me.rank + 1 { 0xff2030ff } else { 0xff5060a0 }, if s.rank >= 4 { 2 } else { 0 }) } }
+    for s in v.seen { if s.known && s.act != royale.hell.DEATH { v.dot_map(mut px, n, s.x, s.y, wide, if royale.hell.is_giant(s.kind) { 0xff30e8ff } else if s.kind == royale.hell.STEED { 0xff2080ff } else if s.look & L_PLAYER != 0 { 0xfff0f0f0 } else if s.rank > v.me.rank + 1 { 0xff2030ff } else { 0xff5060a0 }, if s.rank >= 4 { if royale.hell.is_giant(s.kind) { 3 } else { 2 } } else { 0 }) } }
     if v.me.humble { for m in v.marks { if m.kind & 8 == 0 { v.dot_map(mut px, n, m.x, m.y, wide, 0xff40c0ff, 1) } } }
     for l in v.board { if l.id != royale.hell.NOBODY && l.id != v.id && l.rank >= royale.hell.RANK_BEACON { v.dot_map(mut px, n, l.x, l.y, wide, 0xff3040ff, 2) } }
     // The altar, and the player.
@@ -220,6 +224,7 @@ pub fn view_words(handle: u64, mut out: [u8]) -> u32 {
     let (relic, _) = relic_words(m.relic)
     s.push("relic\t$relic\n")
     s.push("crowd\t${v.alive} souls, ${v.players} ${if v.players == 1 { "player" } else { "players" }}\n")
+    if v.foe != royale.hell.NOBODY { s.push("foe\t${v.name(v.foe)}\n") }
     for n in v.notes { s.push("${if n.mine { "mine" } else { "note" }}\t${n.text}\n") }
     for k in 0..5u64 {
         let l = v.board[k]
@@ -240,13 +245,13 @@ pub fn view_heads(handle: u64, mut out: [u8]) -> u32 {
     let n: u64 = 0
     for i in 0..v.seen.len() {
         let o = v.seen[i]
-        if !o.known || o.act == royale.hell.DEATH || n >= 14 { continue }
+        if !o.known || o.act == royale.hell.DEATH || n >= 14 || i.to_u32() == v.foe { continue }
         let player = o.look & L_PLAYER != 0
         let dx = o.x - c.x
         let dy = o.y - c.y
         let d = std.f32.sqrt(dx * dx + dy * dy)
-        if d > (if o.rank >= 4 { 240.0 } else if player { 70.0 } else if o.rank >= 2 { 26.0 } else { 0.0 }) { continue }
-        let p = [dx, dy, o.z + 2.35 * o.scale - c.z]
+        if d > (if o.rank >= 4 { 240.0 } else if player { 70.0 } else if o.rank >= 2 { 26.0 } else if o.kind == royale.hell.STEED && o.act == royale.hell.STUN { 40.0 } else { 0.0 }) { continue }
+        let p = [dx, dy, o.z + 2.35 * o.scale + (if o.steed != royale.hell.NOBODY { 0.6 * o.scale } else { 0.0 }) - c.z]
         let ahead = dot(p, c.f)
         if ahead < 1.0 { continue }
         let x = dot(p, c.r) / ahead / c.tx * 0.5 + 0.5
@@ -254,7 +259,7 @@ pub fn view_heads(handle: u64, mut out: [u8]) -> u32 {
         if x < 0.02 || x > 0.98 || y < 0.05 || y > 0.9 { continue }
         n += 1
         let whose: u32 = if player { 1 } else { 0 }
-        s.push("${(x * 10000.0).to_u64()} ${(y * 10000.0).to_u64()} ${(o.hp * 100.0).to_u64()} ${o.rank} $whose\t${v.name(i.to_u32())}\n")
+        s.push("${(x * 10000.0).to_u64()} ${(y * 10000.0).to_u64()} ${(o.hp * 100.0).to_u64()} ${if royale.hell.is_giant(o.kind) { 7 } else { o.rank }} $whose\t${if o.kind == royale.hell.STEED { "ride it" } else { v.name(i.to_u32()) }}\n")
     }
     let b: [u8] = std.bytes.of_str(s).view_of()
     copy(b, mut out)
@@ -284,10 +289,12 @@ pub fn view_shader(i: u32, mut out: [u8]) -> u32 {
     copy(b, mut out)
 }
 
-/// Corners of the demon at cut `i`, 4 numbers each. Returns how many numbers.
+/// Corners of a model, 4 numbers each: the demon's four cuts, then four of every beast. Returns how
+/// many numbers.
 @export("view_model")
 pub fn view_model(i: u32, mut out: [f32]) -> u32 {
-    let m = demon(match i { 0 => 0.055, 1 => 0.12, 2 => 0.24, _ => 0.48 })
+    let cell: f32 = match i % 4 { 0 => 0.055, 1 => 0.12, 2 => 0.24, _ => 0.48 }
+    let m = if i < 4 { demon(cell) } else { beast((i / 4).to_u8(), cell) }
     let n = std.num.min(m.len(), out.len())
     for k in 0..n { out[k] = m[k] }
     n.to_u32()

@@ -1,0 +1,572 @@
+/// What roams the arena besides demons. A soul's number says what it is, so nobody has to be told.
+namespace royale.hell
+
+pub const DEMON: u8 = 0
+/// Runs in packs and pounces.
+pub const HOUND: u8 = 1
+/// A nightmare. Whoever breaks one can ride it.
+pub const STEED: u8 = 2
+/// Lobs burning gore, and bursts when it dies.
+pub const BLOAT: u8 = 3
+/// Leaps, stabs and spits webs.
+pub const WIDOW: u8 = 4
+/// The behemoths. There are never more than a few, and each has a name.
+pub const COLOSSUS: u8 = 5
+pub const WYRM: u8 = 6
+pub const QUEEN: u8 = 7
+
+/// What a kind of beast is like. Sizes are in demons: 1 is as big as a fresh one.
+@derive(Copy)
+pub struct Breed {
+    pub small: f32, pub large: f32
+    /// Health, bite, speed, reach and width, against a demon of the same size.
+    pub hp: f32, pub bite: f32, pub speed: f32, pub reach: f32, pub girth: f32
+    pub climb: f32, pub sight: f32
+    /// What it is worth dead, and how long until another comes.
+    pub blood: f32, pub soon: f32, pub late: f32
+    pub rank: u8
+}
+
+pub fn breed(kind: u8) -> Breed {
+    match kind {
+        HOUND => Breed { small: 0.75, large: 1.35, hp: 1.1, bite: 0.55, speed: 1.35, reach: 0.9, girth: 1.0, climb: 2.0, sight: 24.0, blood: 2.0, soon: 4.0, late: 18.0, rank: 0 }
+        STEED => Breed { small: 1.3, large: 2.6, hp: 1.7, bite: 0.7, speed: 1.35, reach: 1.0, girth: 1.25, climb: 2.4, sight: 20.0, blood: 8.0, soon: 8.0, late: 35.0, rank: 1 }
+        BLOAT => Breed { small: 1.4, large: 2.4, hp: 2.0, bite: 0.8, speed: 0.55, reach: 1.0, girth: 1.7, climb: 1.6, sight: 30.0, blood: 10.0, soon: 12.0, late: 45.0, rank: 1 }
+        WIDOW => Breed { small: 2.0, large: 3.2, hp: 2.6, bite: 0.7, speed: 1.05, reach: 1.2, girth: 1.6, climb: 5.0, sight: 32.0, blood: 60.0, soon: 30.0, late: 100.0, rank: 3 }
+        COLOSSUS => Breed { small: 8.0, large: 9.0, hp: 7.0, bite: 0.38, speed: 0.72, reach: 1.15, girth: 1.6, climb: 24.0, sight: 60.0, blood: 1300.0, soon: 150.0, late: 420.0, rank: 5 }
+        WYRM => Breed { small: 7.5, large: 9.0, hp: 4.5, bite: 0.36, speed: 1.7, reach: 1.35, girth: 0.9, climb: 40.0, sight: 90.0, blood: 1000.0, soon: 150.0, late: 420.0, rank: 5 }
+        QUEEN => Breed { small: 6.0, large: 7.5, hp: 5.5, bite: 0.36, speed: 0.95, reach: 1.2, girth: 1.6, climb: 14.0, sight: 60.0, blood: 1100.0, soon: 150.0, late: 420.0, rank: 5 }
+        _ => Breed { small: 1.0, large: 1.0, hp: 1.0, bite: 1.0, speed: 1.0, reach: 1.0, girth: 1.0, climb: 1.0, sight: 14.0, blood: 0.0, soon: 0.5, late: 3.0, rank: 0 }
+    }
+}
+
+pub fn is_giant(kind: u8) -> bool { kind >= COLOSSUS }
+
+/// What soul number `i` of `souls` is. The last few numbers are beasts, the rarest last of all.
+pub fn kind_of(i: u64, souls: u64) -> u8 {
+    if souls < 120 || i >= souls { return DEMON }
+    let k = souls - 1 - i
+    let giants: u64 = if souls < 600 { 1 } else if souls < 5000 { 3 } else { 6 }
+    if k < giants { return COLOSSUS + (k % 3).to_u8() }
+    k -= giants
+    for (kind, per) in [(WIDOW, 160u64), (BLOAT, 110), (STEED, 40), (HOUND, 22)] {
+        if k < souls / per { return kind }
+        k -= souls / per
+    }
+    DEMON
+}
+
+/// What anybody is called, player or not.
+@overflow(wrap)
+pub fn soul_name(seed: u64, id: u32, souls: u64) -> str {
+    let kind = kind_of(id.to_u64(), souls)
+    match kind {
+        DEMON => return demon_name(seed, id)
+        HOUND => return "a gorehound"
+        STEED => return "a nightmare"
+        BLOAT => return "a bloat"
+        WIDOW => return "a widow"
+        _ => ()
+    }
+    let a = ["Urgoth", "Mawdrun", "Skaldreth", "Ghorum", "Ysmarag", "Ozkhul", "Thraxxa", "Belguur", "Nahemoth", "Carcoss", "Vhulgrim", "Izzareth", "Drommok", "Sathkra", "Gnashul", "Morgaunt"]
+    let b = match kind {
+        COLOSSUS => ["the Walking Grave", "Cityeater", "the Last Hill", "Who Kneels on Armies"]
+        WYRM => ["the Throat Below", "Rootless Hunger", "the Red Spine", "Who Swallowed the Gate"]
+        _ => ["Mother of Knives", "the Patient", "Ten Thousand Daughters", "Who Wove the Dark"]
+    }
+    let r = std.rand.splitmix_word(seed + 99, id.to_u64())
+    "${a[r & 15]}, ${b[(r >> 8) & 3]}"
+}
+
+/// Seconds each act takes. Beasts give the numbers meanings of their own.
+pub fn secs_of(kind: u8, act: u8, scale: f32) -> f32 {
+    if kind == DEMON || act == STUN || act == IDLE || act >= DEATH && act <= MOULT { return act_secs(act, scale) }
+    if is_giant(kind) {
+        return match act { SWING => 1.5, SLAM => 1.6, SPIT => 1.7, CHARGE => 3.2, LEAP => 10.0, _ => 1.0 }
+    }
+    match act { SWING => 0.55 * std.f32.pow(scale, 0.3), LEAP => 2.0, CHARGE => 1.0, SPIT => 0.8, _ => 1.0 }
+}
+
+/// Fire that stays on the ground for a while.
+@derive(Copy)
+pub struct Fire { pub owner: u32, pub x: f32, pub y: f32, pub r: f32, pub left: f32, pub bite: f32 }
+
+pub fn Soul.beast(s: Soul) -> bool { s.kind != DEMON }
+
+/// How a soul's body moves now.
+pub fn Soul.gait(s: Soul) -> Gait {
+    if s.kind == DEMON { return gait_of(s.scale, s.haste()) }
+    let b = breed(s.kind)
+    let giant = is_giant(s.kind)
+    let speed = speed_of(s.scale) * b.speed * (if s.act == CHARGE { if giant { 1.5 } else { 1.25 } } else if s.kind == WYRM && s.act != LEAP { 0.0 } else { 1.0 })
+    Gait { speed, grip: if giant { 2.5 } else { 7.0 }, turn: if giant { 2.2 } else if s.act == CHARGE { 2.5 } else { 9.0 }, climb: b.climb, girth: std.f32.min(0.42 * b.girth * s.scale, 1.6) }
+}
+
+// Riding
+// ------
+
+/// Puts a demon on a broken steed's back, or back on its own feet.
+fn World.ride(mut w: World, i: u64) {
+    let s = w.souls[i]
+    if s.mount != NOBODY { w.unseat(i, false); return }
+    let best = NOBODY
+    let least: f32 = 2.6 + 1.2 * s.scale
+    for id in w.broken {
+        let o = w.souls[id.to_u64()]
+        if !o.up() || o.act != STUN || o.rider != NOBODY { continue }
+        let d = far(s.body, o.body) - girth_of(o.scale)
+        if d < least { least = d; best = id }
+    }
+    if best == NOBODY { return }
+    let j = best.to_u64()
+    w.souls[i].mount = best
+    w.souls[i].guard = std.f32.max(s.guard, 0.8)
+    w.souls[j].rider = i.to_u32()
+    w.souls[j].begin(IDLE)
+    w.souls[j].hp = w.souls[j].max_hp()
+    w.souls[j].guard = 0.8
+    w.souls[j].grudges = [Grudge {}; 6]
+    w.rides_rev = w.rides_rev.wrapping_add(1)
+    let b = w.souls[j].body
+    w.events.push(Event { kind: E_MOUNT, a: i.to_u32(), b: best, x: b.x, y: b.y, z: b.z, g: w.souls[j].scale })
+}
+
+/// Parts a rider from its steed. Whoever is thrown lands badly.
+fn World.unseat(mut w: World, i: u64, thrown: bool) {
+    let j = w.souls[i].mount
+    if j == NOBODY { return }
+    w.souls[i].mount = NOBODY
+    w.rides_rev = w.rides_rev.wrapping_add(1)
+    if w.souls[j.to_u64()].rider == i.to_u32() {
+        w.souls[j.to_u64()].rider = NOBODY
+        // It has had enough of demons for a moment.
+        w.souls[j.to_u64()].cool_dash = 2.0
+    }
+    if !w.souls[i].up() { return }
+    w.souls[i].body.vz = if thrown { 9.0 } else { 5.0 }
+    w.souls[i].body.air = true
+    if thrown { w.souls[i].begin(STUN); w.souls[i].act_t = 0.5 }
+}
+
+/// A ridden steed goes where its rider goes, and grows or shrinks to fit.
+fn World.carry(mut w: World, j: u64) {
+    let i = w.souls[j].rider.to_u64()
+    let r = w.souls[i]
+    if !r.up() || r.mount != j.to_u32() { w.souls[j].rider = NOBODY; return }
+    let s = w.souls[j]
+    let share = s.hp / s.max_hp()
+    s.body = r.body
+    s.scale = chase(s.scale, std.f32.max(r.scale * 1.08, 0.9), 2.5, TICK)
+    s.hp = share * s.max_hp()
+    s.guard = std.f32.max(s.guard - TICK, 0.0)
+    s.quiet += TICK
+    if s.quiet > 6.0 { s.hp = std.f32.min(s.hp + s.max_hp() * 0.03 * TICK, s.max_hp()) }
+    s.act_t += TICK
+    if r.act == CHARGE && s.act != CHARGE { s.begin(CHARGE) } else if r.act != CHARGE && s.act != IDLE { s.begin(IDLE) }
+    w.souls[j] = s
+}
+
+/// Whoever is smaller and in the way of something running goes under it.
+fn World.trample(mut w: World, i: u64, bite: f32) {
+    let s = w.souls[i]
+    let go = std.f32.sqrt(s.body.vx * s.body.vx + s.body.vy * s.body.vy)
+    if go < 8.5 { return }
+    let girth = if s.kind == DEMON { 0.75 * s.scale } else { 0.42 * breed(s.kind).girth * s.scale }
+    let near: Vec<u32> = []
+    w.near(s.body.x, s.body.y, girth + 1.0, mut near)
+    for id in near {
+        let v = id.to_u64()
+        let o = w.souls[v]
+        if v == i || id == s.mount || o.trod > 0.0 || o.scale > s.scale * 1.35 || (o.kind == s.kind && o.kind != DEMON) { continue }
+        if far(o.body, s.body) > girth + girth_of(o.scale) + 0.4 || std.f32.abs(o.body.z - s.body.z) > 1.8 * s.scale { continue }
+        w.souls[v].trod = 0.6
+        w.hurt(v, i.to_u32(), bite, s.body.vx * 0.9 * s.scale, s.body.vy * 0.9 * s.scale, 5.0 * o.scale * o.scale)
+    }
+}
+
+// Fire
+// ----
+
+fn World.burn(mut w: World, owner: u32, x: f32, y: f32, r: f32, secs: f32, bite: f32) {
+    if w.fires.len() >= 260 + w.souls.len() / 20 || step_height(w.ground.top, x, y) < w.tide { return }
+    w.fires.push(Fire { owner, x, y, r, left: secs, bite })
+    w.events.push(Event { kind: E_FIRE, a: owner, x, y, z: height(w.ground.top, x, y), f: r, g: secs })
+}
+
+fn World.keep_fires(mut w: World) {
+    let near: Vec<u32> = []
+    let k: u64 = 0
+    while k < w.fires.len() {
+        let f = w.fires[k]
+        f.left -= TICK
+        if f.left <= 0.0 {
+            let last = w.fires.len() - 1
+            w.fires[k] = w.fires[last]
+            w.fires.truncate(last)
+            continue
+        }
+        w.fires[k] = f
+        k += 1
+        if (w.tick.to_u64() + k) % 9 != 0 { continue }
+        w.near(f.x, f.y, f.r, mut near)
+        for id in near {
+            let o = w.souls[id.to_u64()]
+            // Steeds and those on them were foaled in it.
+            if id == f.owner || o.kind == STEED || o.mount != NOBODY || is_giant(o.kind) || o.body.air { continue }
+            if far(o.body, Body { x: f.x, y: f.y }) < f.r + 0.3 { w.hurt(id.to_u64(), f.owner, f.bite, 0.0, 0.0, 0.0) }
+        }
+    }
+}
+
+// Minds of beasts
+// ---------------
+
+fn World.prowl(mut w: World, i: u64) {
+    let s = w.souls[i]
+    let b = breed(s.kind)
+    s.mind.next -= TICK
+    if s.mind.next <= 0.0 {
+        s.mind.next = w.dice.between(0.25, 0.5)
+        w.scent(i, mut s, b)
+    }
+    let target = s.mind.target
+    let hunting = target != NOBODY && w.souls[target.to_u64()].up()
+    let gx = s.mind.gx
+    let gy = s.mind.gy
+    if hunting { gx = w.souls[target.to_u64()].body.x; gy = w.souls[target.to_u64()].body.y }
+    let dx = gx - s.body.x
+    let dy = gy - s.body.y
+    let d = std.f32.max(std.f32.sqrt(dx * dx + dy * dy), 0.01)
+    let ux = dx / d
+    let uy = dy / d
+    s.want.yaw = std.f32.atan2(uy, ux)
+    let run: f32 = if hunting { 1.0 } else if is_giant(s.kind) { 0.6 } else { 0.45 }
+    if s.act == IDLE && hunting {
+        let edge = d - girth_of(w.souls[target.to_u64()].scale) - 0.42 * b.girth * s.scale
+        w.strike(i, mut s, b, ux, uy, edge, d)
+        // Those who spit keep away; the rest circle a little.
+        if s.kind == BLOAT && edge < 9.0 { run = -0.8 }
+        else if s.kind == WIDOW && edge < 6.0 && s.cool_dash > 1.0 { run = -0.6 }
+        else if edge < 0.4 * s.scale { run = 0.15 }
+    }
+    let lean = if s.kind == HOUND && d < 9.0 { 0.55 * s.mind.side } else { 0.0 }
+    let mx = ux - uy * lean
+    let my = uy + ux * lean
+    if s.act == CHARGE {
+        // Heads down, and too fast to turn.
+        let (sin, cos) = std.f32.sin_cos(s.body.yaw)
+        mx = cos
+        my = sin
+        run = 1.0
+    }
+    let long = std.f32.max(std.f32.sqrt(mx * mx + my * my), 0.01)
+    mx = mx / long
+    my = my / long
+    if !is_giant(s.kind) {
+        let look = 2.4 + s.scale
+        let there = step_height(w.ground.top, s.body.x + mx * run * look, s.body.y + my * run * look)
+        if there < w.tide - 0.3 * s.scale { s.mind.gx = WORLD / 2.0; s.mind.gy = WORLD / 2.0; let t = mx; mx = -my; my = t }
+        else if there > s.body.z + b.climb {
+            let t = mx
+            mx = mx * 0.2 - my * s.mind.side
+            my = my * 0.2 + t * s.mind.side
+            if w.dice.roll() < 0.04 { s.mind.side = -s.mind.side }
+        }
+    }
+    s.want.mx = mx * run
+    s.want.my = my * run
+    w.souls[i] = s
+}
+
+/// Finds something to eat, or somewhere to go.
+priv fn World.scent(mut w: World, i: u64, mut s: Soul, b: Breed) {
+    let giant = is_giant(s.kind)
+    s.mind.target = NOBODY
+    if w.priest != NOBODY && (giant || far(w.souls[w.priest.to_u64()].body, s.body) < 90.0) { s.mind.target = w.priest; return }
+    let near: Vec<u32> = []
+    w.near(s.body.x, s.body.y, b.sight, mut near)
+    let worth: f32 = 0.0
+    for id in near {
+        let o = w.souls[id.to_u64()]
+        if id.to_u64() == i || o.kind == s.kind || o.guard > 0.5 || o.rider != NOBODY || (o.kind == WIDOW && s.kind == QUEEN) { continue }
+        // Beasts mostly leave each other alone.
+        if o.beast() && !giant && w.dice.roll() < 0.8 { continue }
+        let d = far(o.body, s.body)
+        if d > b.sight { continue }
+        // A giant looks for whoever is worth the trouble.
+        let v = (if giant { 1.0 + o.scale } else { 1.6 - 0.1 * o.scale }) * (if o.player { 1.25 } else { 1.0 }) / (d + 4.0)
+        if v > worth { worth = v; s.mind.target = id }
+    }
+    if s.mind.target != NOBODY { return }
+    let dx = s.mind.gx - s.body.x
+    let dy = s.mind.gy - s.body.y
+    if dx * dx + dy * dy > 64.0 * (if giant { 4.0 } else { 1.0 }) && w.dice.roll() > 0.02 { return }
+    let k = w.dice.below(5)
+    let r = 60.0 * w.dice.roll()
+    let (sin, cos) = std.f32.sin_cos(w.dice.between(0.0, std.f32.TAU))
+    s.mind.gx = std.f32.clamp(w.lures[k].x + r * cos, 34.0, WORLD - 34.0)
+    s.mind.gy = std.f32.clamp(w.lures[k].y + r * sin, 34.0, WORLD - 34.0)
+}
+
+/// Decides what to do to a victim `edge` metres from its skin.
+priv fn World.strike(mut w: World, i: u64, mut s: Soul, b: Breed, ux: f32, uy: f32, edge: f32, d: f32) {
+    let reach = 0.9 + 0.75 * b.reach * s.scale
+    // It has to be looking at what it bites.
+    let facing = std.f32.abs(turn(s.body.yaw, s.want.yaw)) < 0.7
+    match s.kind {
+        HOUND => {
+            if edge < reach { s.begin(SWING) }
+            else if edge > 2.5 && edge < 9.0 && s.cool_dash <= 0.0 && facing && !s.body.air { s.cool_dash = w.dice.between(2.5, 5.0); w.spring(mut s, ux, uy, std.f32.min(edge * 1.9, 14.0), 6.0) }
+        }
+        STEED => {
+            if edge < reach * 0.7 && w.dice.roll() < 0.2 { s.begin(SWING) }
+            else if edge > 4.0 && edge < 24.0 && s.cool_dash <= 0.0 && facing { s.begin(CHARGE); s.cool_dash = w.dice.between(3.5, 7.0) }
+        }
+        BLOAT => {
+            if edge < reach * 0.6 { s.begin(SWING) }
+            else if edge < 26.0 && s.cool_wave <= 0.0 && facing { s.begin(SPIT); s.want.far = d; s.cool_wave = w.dice.between(3.0, 5.5) }
+        }
+        WIDOW => {
+            if edge < reach { s.begin(SWING) }
+            else if edge < 24.0 && s.cool_wave <= 0.0 && facing { s.begin(SPIT); s.want.far = d; s.cool_wave = w.dice.between(4.0, 7.0) }
+            else if edge > 4.0 && edge < 15.0 && s.cool_dash <= 0.0 && facing { s.cool_dash = w.dice.between(4.0, 7.0); w.spring(mut s, ux, uy, std.f32.min(edge * 1.4, 18.0), 9.0) }
+        }
+        COLOSSUS => {
+            if edge < reach && s.cool_slam <= 0.0 { s.begin(SLAM); s.cool_slam = 5.5 }
+            else if edge < reach && facing { s.begin(SWING) }
+            else if s.cool_wave <= 0.0 && edge < 30.0 { s.begin(SPIT); s.cool_wave = w.dice.between(14.0, 22.0) }
+            else if edge > 14.0 && edge < 55.0 && s.cool_dash <= 0.0 && facing { s.begin(CHARGE); s.cool_dash = w.dice.between(10.0, 16.0) }
+        }
+        QUEEN => {
+            if edge < reach && facing { s.begin(SWING) }
+            else if edge < 45.0 && s.cool_wave <= 0.0 && facing { s.begin(SPIT); s.want.far = d; s.cool_wave = w.dice.between(3.0, 5.0) }
+            else if s.cool_slam <= 0.0 { s.begin(SLAM); s.cool_slam = w.dice.between(13.0, 20.0) }
+        }
+        WYRM => {
+            // Up for a while, then down after somebody else.
+            if s.cool_slam <= 0.0 || edge > 32.0 { s.begin(LEAP) }
+            else if edge < reach && facing { s.begin(SWING) }
+            else if s.cool_wave <= 0.0 && facing { s.begin(SPIT); s.want.far = d; s.cool_wave = w.dice.between(2.5, 4.0) }
+        }
+        _ => ()
+    }
+}
+
+priv fn World.spring(w: World, mut s: Soul, ux: f32, uy: f32, go: f32, up: f32) {
+    s.begin(LEAP)
+    s.body.vx = ux * go
+    s.body.vy = uy * go
+    s.body.vz = up
+    s.body.air = true
+}
+
+/// Lands the blows of beasts.
+fn World.beast_act(mut w: World, i: u64) {
+    let s = w.souls[i]
+    if s.act == IDLE { return }
+    let b = breed(s.kind)
+    let giant = is_giant(s.kind)
+    let secs = secs_of(s.kind, s.act, s.scale)
+    let bite = bite_of(s.scale) * b.bite
+    let me = i.to_u32()
+    let (sin, cos) = std.f32.sin_cos(s.body.yaw)
+    if s.act == SWING && !s.struck && s.act_t > 0.45 * secs {
+        w.souls[i].struck = true
+        w.maul(i, 0.9 + 0.75 * b.reach * s.scale, bite, 7.0 * s.scale, if giant { 9.0 } else { 1.5 })
+    }
+    if s.act == LEAP && s.kind != WYRM && s.act_t > 0.2 && !s.body.air {
+        w.souls[i].begin(IDLE)
+        w.maul(i, 0.7 + 0.8 * s.scale, bite * 1.3, 6.0 * s.scale, 2.0)
+        return
+    }
+    if s.act == CHARGE {
+        w.trample(i, bite * 1.3)
+        if s.kind == STEED && w.tick % 4 == 0 { w.burn(me, s.body.x, s.body.y, 0.7 + 0.35 * s.scale, 2.6, 7.0) }
+        if s.kind == COLOSSUS && w.tick % 9 == 0 { w.dig(s.body.x + cos * 5.0, s.body.y + sin * 5.0, s.body.z, 4.0) }
+    }
+    if s.act == SPIT && !s.struck && s.act_t > 0.5 * secs {
+        w.souls[i].struck = true
+        match s.kind {
+            BLOAT => w.lob(me, GLOB, s.body, 1.5 * s.scale, s.body.yaw, s.want.far)
+            WIDOW => for k in -1..=1i64 { w.lob(me, WEB, s.body, 1.0 * s.scale, s.body.yaw + k.to_f32() * 0.16, s.want.far) }
+            QUEEN => for k in -3..=3i64 { w.lob(me, if k % 2 == 0 { WEB } else { GLOB }, s.body, 1.2 * s.scale, s.body.yaw + k.to_f32() * 0.13, s.want.far + k.to_f32().abs() * 1.5) }
+            WYRM => for k in -2..=2i64 { w.lob(me, GLOB, s.body, 2.4 * s.scale, s.body.yaw + k.to_f32() * 0.17, s.want.far) }
+            COLOSSUS => {
+                // A roar: the small are blown over, and every hound that hears it comes.
+                w.events.push(Event { kind: E_ROAR, a: me, x: s.body.x, y: s.body.y, z: s.body.z + s.scale, f: 26.0, g: s.scale })
+                let near: Vec<u32> = []
+                w.near(s.body.x, s.body.y, 80.0, mut near)
+                for id in near {
+                    let v = id.to_u64()
+                    let o = w.souls[v]
+                    let d = std.f32.max(far(o.body, s.body), 1.0)
+                    if o.kind == HOUND { w.souls[v].mind.target = s.mind.target; w.souls[v].frenzy = 10.0; continue }
+                    if d < 26.0 && o.scale < 3.0 && v != i { w.hurt(v, me, 12.0, (o.body.x - s.body.x) / d * 13.0 * o.scale * o.scale, (o.body.y - s.body.y) / d * 13.0 * o.scale * o.scale, 4.0 * o.scale * o.scale) }
+                }
+            }
+            _ => ()
+        }
+    }
+    if s.act == SLAM && !s.struck && s.act_t > 0.5 * secs {
+        w.souls[i].struck = true
+        if s.kind == QUEEN { w.brood(i) } else { w.crash(i, bite) }
+    }
+    if s.kind == WYRM && s.act == LEAP {
+        // Nothing reaches it down there.
+        w.souls[i].guard = 0.3
+        let goal = s.mind.target
+        let under = goal == NOBODY || far(w.souls[goal.to_u64()].body, s.body) < 3.5
+        if (under && s.act_t > 1.8) || s.act_t > 9.0 { w.souls[i].begin(SLAM); w.souls[i].cool_slam = w.dice.between(8.0, 13.0); w.souls[i].cool_wave = 2.0 }
+        return
+    }
+    if w.souls[i].act == s.act && s.act_t > secs { w.souls[i].begin(IDLE) }
+}
+
+/// Teeth, hooves and tusks: everybody in front.
+priv fn World.maul(mut w: World, i: u64, reach: f32, bite: f32, push: f32, up: f32) {
+    let s = w.souls[i]
+    let (sin, cos) = std.f32.sin_cos(s.body.yaw)
+    let mine = 0.42 * breed(s.kind).girth * s.scale
+    let near: Vec<u32> = []
+    w.near(s.body.x, s.body.y, mine + reach + 1.0, mut near)
+    for id in near {
+        let o = w.souls[id.to_u64()]
+        if id.to_u64() == i || (o.kind == s.kind && s.kind != STEED) { continue }
+        let dx = o.body.x - s.body.x
+        let dy = o.body.y - s.body.y
+        let d = std.f32.max(std.f32.sqrt(dx * dx + dy * dy), 0.01)
+        if d > mine + reach + girth_of(o.scale) || std.f32.abs(o.body.z - s.body.z) > 1.5 + 1.8 * s.scale { continue }
+        if (dx * cos + dy * sin) / d < 0.1 && d > mine { continue }
+        w.hurt(id.to_u64(), i.to_u32(), bite, cos * push, sin * push, up * o.scale)
+    }
+}
+
+/// Something enormous comes down, or up. The ground cracks open and burns.
+priv fn World.crash(mut w: World, i: u64, bite: f32) {
+    let s = w.souls[i]
+    let r = 4.0 + 1.5 * s.scale
+    w.blast(i.to_u32(), s.body.x, s.body.y, s.body.z, r, bite * 1.5, 15.0, i)
+    w.events.push(Event { kind: E_SLAM, a: i.to_u32(), x: s.body.x, y: s.body.y, z: s.body.z, f: r })
+    let turnby = w.dice.between(0.0, std.f32.TAU)
+    for k in 0..5u64 {
+        let (sin, cos) = std.f32.sin_cos(turnby + k.to_f32() * 1.2566)
+        for step in 1..4u64 {
+            let at = 2.5 + step.to_f32() * r * 0.3
+            w.burn(i.to_u32(), s.body.x + cos * at, s.body.y + sin * at, 1.5, w.dice.between(3.0, 6.0), 9.0)
+        }
+    }
+}
+
+/// The queen calls her daughters up around her.
+priv fn World.brood(mut w: World, i: u64) {
+    let s = w.souls[i]
+    w.events.push(Event { kind: E_ROAR, a: i.to_u32(), x: s.body.x, y: s.body.y, z: s.body.z + s.scale, f: 14.0, g: s.scale * 0.6 })
+    let n: u64 = 0
+    for k in 0..w.souls.len() {
+        if n >= 3 { break }
+        if w.souls[k].kind != WIDOW || w.souls[k].life != Life.Gone { continue }
+        let (sin, cos) = std.f32.sin_cos(n.to_f32() * 2.1 + s.body.yaw)
+        w.appear(k, s.body.x + cos * 1.4 * s.scale, s.body.y + sin * 1.4 * s.scale)
+        w.souls[k].mind.target = s.mind.target
+        n += 1
+    }
+}
+
+priv fn World.lob(mut w: World, owner: u32, kind: u8, from: Body, up: f32, yaw: f32, d: f32) {
+    let go = std.f32.clamp(d, 4.0, 46.0) + w.dice.between(-1.5, 1.5)
+    let z = from.z + up
+    let (vx, vy, vz) = arc(w.ground.top, from.x, from.y, z, yaw, go)
+    w.shots.push(Shot { kind, owner, x: from.x, y: from.y, z, vx, vy, vz, life: 5.0 })
+    w.events.push(Event { kind: E_LOB, a: owner, b: kind.to_u32(), x: from.x, y: from.y, z, f: yaw, g: go })
+}
+
+/// How to throw something so that it lands `go` metres away. Browsers draw the flight from this, so
+/// nobody has to be told where it is. Things fall at 20 m/s².
+pub fn arc(top: [u8], x: f32, y: f32, z: f32, yaw: f32, go: f32) -> (f32, f32, f32) {
+    let (sin, cos) = std.f32.sin_cos(yaw)
+    // Farther takes longer, which gives everybody time to move.
+    let t = 0.75 + go * 0.028
+    let fall = height(top, std.f32.clamp(x + cos * go, 4.0, WORLD - 4.0), std.f32.clamp(y + sin * go, 4.0, WORLD - 4.0)) - z
+    (cos * go / t, sin * go / t, fall / t + 10.0 * t)
+}
+
+/// A glob of gore lands and burns; a web lands and holds.
+fn World.splat(mut w: World, v: Shot) {
+    let bite: f32 = if v.owner.to_u64() < w.souls.len() { std.f32.min(8.0 + 9.0 * w.souls[v.owner.to_u64()].scale, 60.0) } else { 20.0 }
+    let r: f32 = if v.kind == GLOB { 2.6 } else { 2.2 }
+    let near: Vec<u32> = []
+    w.near(v.x, v.y, r + 1.0, mut near)
+    w.events.push(Event { kind: E_SPLAT, a: v.owner, x: v.x, y: v.y, z: v.z, f: r, g: v.kind.to_f32() })
+    for id in near {
+        let k = id.to_u64()
+        let o = w.souls[k]
+        if id == v.owner || far(o.body, Body { x: v.x, y: v.y }) > r + girth_of(o.scale) || std.f32.abs(o.body.z - v.z) > 2.0 + o.scale { continue }
+        w.hurt(k, v.owner, if v.kind == GLOB { bite } else { bite * 0.5 }, 0.0, 0.0, 0.0)
+        if v.kind == WEB && w.souls[k].up() && !is_giant(o.kind) && o.scale < 3.5 && o.guard <= 0.0 && o.act != STUN { w.souls[k].begin(STUN); w.souls[k].act_t = 0.55 }
+    }
+    if v.kind == GLOB { w.burn(v.owner, v.x, v.y, 1.7, 4.0, 6.0) }
+}
+
+/// Puts a beast into the world at a place.
+fn World.appear(mut w: World, i: u64, x: f32, y: f32) {
+    let old = w.souls[i]
+    let b = breed(old.kind)
+    // Mostly small ones, now and then a brute.
+    let k = w.dice.roll()
+    let scale = b.small + (b.large - b.small) * k * k
+    let yaw = w.dice.between(-3.1, 3.1)
+    let px = std.f32.clamp(x, 8.0, WORLD - 8.0)
+    let py = std.f32.clamp(y, 8.0, WORLD - 8.0)
+    w.souls[i] = Soul {
+        kind: old.kind, life: .Rising, act: BIRTH, body: Body { x: px, y: py, z: height(w.ground.top, px, py), yaw }, want: Want { yaw }
+        guard: 1.0, born: w.time, lives: old.lives.wrapping_add(1), rank: b.rank, scale, power: b.blood * scale / b.small
+        cool_wave: 2.0, cool_slam: 6.0, cool_dash: 1.0
+        mind: Mind { side: if w.dice.roll() < 0.5 { 1.0 } else { -1.0 }, gx: px, gy: py }
+    }
+    w.souls[i].hp = w.souls[i].max_hp()
+    if is_giant(old.kind) { w.events.push(Event { kind: E_ARRIVE, a: i.to_u32(), x: px, y: py, z: w.souls[i].body.z, f: scale }) }
+}
+
+/// Where the next one comes from: hounds near other hounds, the rest from anywhere.
+fn World.whelp(mut w: World, i: u64) {
+    let kind = w.souls[i].kind
+    if kind == HOUND && w.dice.roll() < 0.75 {
+        for _ in 0..6u64 {
+            let k = w.dice.below(w.souls.len())
+            // The pack lives side by side in the list.
+            let j = if i > k % 24 { i - k % 24 } else { i }
+            if j == i || w.souls[j].kind != HOUND || !w.souls[j].up() { continue }
+            let b = w.souls[j].body
+            let x = b.x + w.dice.between(-6.0, 6.0)
+            let y = b.y + w.dice.between(-6.0, 6.0)
+            if step_height(w.ground.top, x, y) > w.tide + 0.5 { w.appear(i, x, y); return }
+        }
+    }
+    let (x, y) = w.somewhere(if is_giant(kind) { 12 } else { 3 })
+    w.appear(i, x, y)
+}
+
+/// For checks and films: gives somebody that much blood, the rank that goes with it, and their health.
+pub fn World.bless(mut w: World, id: u32, power: f32) {
+    let i = id.to_u64()
+    if !w.souls[i].up() { return }
+    w.souls[i].power = 0.0
+    w.drink(i, power)
+    w.souls[i].hp = w.souls[i].max_hp()
+}
+
+/// For checks and films: puts a beast in front of somebody, on its knees if it is a steed and asked to be.
+pub fn World.summon(mut w: World, id: u32, kind: u8, kneel: bool) {
+    let me = w.souls[id.to_u64()].body
+    let k = w.souls.len()
+    while k > 0 {
+        k -= 1
+        if w.souls[k].kind != kind || w.souls[k].rider != NOBODY || w.souls[k].up() && far(w.souls[k].body, me) < 40.0 { continue }
+        let (sin, cos) = std.f32.sin_cos(me.yaw + w.dice.between(-0.4, 0.4))
+        let d: f32 = if is_giant(kind) { 26.0 } else { 7.0 }
+        w.appear(k, me.x + cos * d, me.y + sin * d)
+        w.souls[k].mind.target = id
+        if kneel { w.souls[k].life = .Alive; w.souls[k].begin(STUN); w.souls[k].act_t = -6.0 }
+        return
+    }
+}

@@ -22,6 +22,22 @@ Blood buys ranks, and ranks can't be lost except by dying:
 
 A god ends the world. Their name goes in the arena's Hall of Gods, and a new world begins.
 
+## Beasts
+
+They roam, hunt and fight everyone, and their blood is worth having.
+
+| Beast | How often | |
+|---|---|---|
+| Gorehound | everywhere | small, fast, leaps at you |
+| Nightmare | common | a burning steed. Beat it down and it kneels: press R and **ride it** |
+| Bloat | common | spits, and bursts when it dies |
+| Widow | rare | spins webs that hold you |
+| Colossus, Wyrm, Queen | a few in the whole arena | **behemoths**, each with a name, a health bar and its own way of killing you |
+
+A steed grows to fit its rider. It is faster than you are, tramples what is in the way, and Shift makes it charge. Others can kill it under you, which throws you to the ground. Demons ride too.
+
+A behemoth's death is shared like any other, so bring friends, or let the crowd wear it down.
+
 ## Why the strong don't just win
 
 - Everyone who drew blood shares the kill in proportion. Part of a great demon's blood is lost.
@@ -34,7 +50,7 @@ A god ends the world. Their name goes in the arena's Hall of Gods, and a new wor
 
 Open [the page](https://cleto.dev/bloodroyale/) and press **Descend** for an arena of your own, which runs in your browser. Or type the address of somebody's arena.
 
-WASD to run, mouse to look, click to swing, right click for a wave, E to slam, Shift to dash, Space to jump, Q for a relic. Phones and gamepads work too.
+WASD to run, mouse to look, click to swing (keep clicking for a backhand, then a chop; swing in the air to spin), right click for a wave, E to slam, Shift to dash, Space to jump, Q for a relic, R to ride or get off. Five kills in a row send you into a frenzy. Phones and gamepads work too.
 
 ## Host an arena
 
@@ -78,10 +94,10 @@ A home line with 50 Mbit/s of upload carries about 100 players. The players were
 
 | Folder | |
 |---|---|
-| `hell/` | the arena: ground, combat, minds, relics, the sea, the Hall, and the wire format. Same code in the server and the browser |
+| `hell/` | the arena: ground, combat, minds, beasts, relics, the sea, the Hall, and the wire format. Same code in the server and the browser |
 | `host/` | the server: HTTP, WebSockets, 30 ticks a second |
 | `solo/` | the arena as WebAssembly, for one player, in a worker |
-| `view/` | what you see: decoding, prediction, particles, the demons' voxel models, camera and shaders |
+| `view/` | what you see: decoding, prediction, particles, the voxel models of demons and beasts, camera and shaders |
 | `din/` | every sound, synthesised when the page loads |
 | `docs/` | the page: a few hundred lines of JavaScript that hand Blood's numbers to WebGL, Web Audio and the network |
 | `tools/wire/`, `tools/bytes.mjs` | measure what players are sent |

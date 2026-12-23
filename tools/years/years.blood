@@ -13,21 +13,25 @@ pub fn main() {
             let from = std.sys.Clock.now()
             let worst: u64 = 0
             let kills: u64 = 0
+            let deaths: [u64; 8] = [0; 8]
+            let taken: u64 = 0
             for _ in 0..1800u64 {
                 let a = std.sys.Clock.now()
                 w.step()
                 worst = std.num.max(worst, std.sys.Clock.now() - a)
-                for e in w.events { if e.kind == royale.hell.E_KILL { kills += 1 } }
+                for e in w.events { if e.kind == royale.hell.E_KILL { kills += 1; deaths[w.souls[e.b.to_u64()].kind.to_u64()] += 1 }; if e.kind == royale.hell.E_MOUNT { taken += 1 } }
                 w.events.clear()
             }
             let took = std.sys.Clock.now() - from
             let ranks: [u64; 7] = [0; 7]
             let alive: u64 = 0
-            for s in w.souls { if s.up() { alive += 1; ranks[s.rank.to_u64()] += 1 } }
+            let up: [u64; 8] = [0; 8]
+            let riding: u64 = 0
+            for s in w.souls { if s.up() { alive += 1; up[s.kind.to_u64()] += 1; if s.kind == 0 { ranks[s.rank.to_u64()] += 1 }; if s.mount != royale.hell.NOBODY { riding += 1 } } }
             let peak: u8 = 0
             for i in 0..royale.hell.SIDE * royale.hell.SIDE { peak = std.num.max(peak, w.ground.top[i] - w.ground.base[i]) }
             let big = if w.board[0] == royale.hell.NOBODY { 0.0 } else { w.souls[w.board[0].to_u64()].scale }
-            std.sys.Stdio.eprintln("${m + 1}  $alive  ${ranks[0]}/${ranks[1]}/${ranks[2]}/${ranks[3]}/${ranks[4]}/${ranks[5]}  ${worth(w, 0)} ${worth(w, 1)} ${worth(w, 7)}  x${(big * 10.0).to_u64()}  ${w.ground.dead()} $peak  ${w.things.len()} ${w.chunks.len()} ${w.tithe.to_u64()}  ${took / 1800000}us ${worst / 1000}us  kills $kills")
+            std.sys.Stdio.eprintln("${m + 1}  $alive  ${ranks[0]}/${ranks[1]}/${ranks[2]}/${ranks[3]}/${ranks[4]}/${ranks[5]}  ${worth(w, 0)} ${worth(w, 1)} ${worth(w, 7)}  x${(big * 10.0).to_u64()}  ${w.ground.dead()} $peak  ${w.things.len()} ${w.chunks.len()} ${w.tithe.to_u64()}  ${took / 1800000}us ${worst / 1000}us  kills $kills  riding $riding (+$taken) fires ${w.fires.len()} beasts ${up[1]}/${up[2]}/${up[3]}/${up[4]}/${up[5]}${up[6]}${up[7]} dead ${deaths[1]}/${deaths[2]}/${deaths[3]}/${deaths[4]}/${deaths[5]}/${deaths[6]}/${deaths[7]}")
         }
     }
 }

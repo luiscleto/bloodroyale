@@ -28,7 +28,7 @@ step(0); step(0)
 const joined = view.lend(say.encode('Luis'), (at, n) => view.take(64, (to, k) => view.x.view_join(at, n, to, k)))
 solo.lend(joined, (at, n) => solo.x.solo_hear(arena, at, n))
 const F = n => ({ at: view.room(n * 4), n, get now() { return new Float32Array(view.x.memory.buffer, this.at, n) } })
-const R = { now: F(11), uni: F(96), land: F(12000), souls: F(40000), cubes: F(128000), fx: F(36000), cues: F(96), said: F(72) }
+const R = { now: F(11), uni: F(96), land: F(12000), souls: F(40000), cubes: F(128000), fx: F(36000), cues: F(96), said: F(100) }
 // The biggest demon in front of the camera is the player.
 const self = u => {
   const s = R.souls.now, n = R.said.now.slice(40, 68).reduce((a, c) => a + c, 0)
@@ -47,7 +47,7 @@ for (let t = 0; t < 30 * 400 && !god; t++) {
   else if (round % 45 === 0) { if (far > 20 && before - far < 2) { round = 40 + (t * 7) % 90; side = (t >> 3) % 2 ? 1 : -1 }; before = far }
   R.now.now.set([1 / 30, 1, 100, 60, .2, 0, far > 12 ? 1 : 0, -off * .3, 0, 1 | (t % 40 < 2 ? 32 : 0), 0])
   if (R.said.now[15] === 2 && t > 60) solo.x.solo_bless(arena, 9000)
-  view.x.view_frame(eyes, R.now.at, 11, R.uni.at, 96, R.land.at, R.land.n, R.souls.at, R.souls.n, R.cubes.at, R.cubes.n, R.fx.at, R.fx.n, R.cues.at, R.cues.n, R.said.at, 72)
+  view.x.view_frame(eyes, R.now.at, 11, R.uni.at, 96, R.land.at, R.land.n, R.souls.at, R.souls.n, R.cubes.at, R.cubes.n, R.fx.at, R.fx.n, R.cues.at, R.cues.n, R.said.at, 100)
   const words = hear.decode(view.take(65536, (at, n) => view.x.view_words(eyes, at, n)))
   titles.add(words.match(/^title\t(.*)$/m)[1])
   const packet = view.take(64, (at, n) => view.x.view_act(eyes, at, n))

@@ -3,7 +3,7 @@ namespace royale.din
 
 pub const RATE: u64 = 32000
 
-pub fn count() -> u32 { 21 }
+pub fn count() -> u32 { 23 }
 
 /// Mono samples from -1 to 1 of sound `i`; empty when there is none.
 pub fn play(i: u32) -> Vec<f32> {
@@ -29,6 +29,8 @@ pub fn play(i: u32) -> Vec<f32> {
         18 => make_fall(),
         19 => make_pick(),
         20 => make_tide(),
+        21 => make_neigh(),
+        22 => make_spit(),
         _ => [],
     }
 }

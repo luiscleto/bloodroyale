@@ -31,8 +31,10 @@ priv fn World.choose(mut w: World, i: u64, mut s: Soul) {
     let pack: f32 = 0.0
     for id in near { if w.souls[id.to_u64()].scale < s.scale * 1.3 { pack += 1.0 } }
     for id in near {
-        if id.to_u64() == i { continue }
+        if id.to_u64() == i || id == s.mount { continue }
         let o = w.souls[id.to_u64()]
+        // The rider is the one to hit, and a broken steed is worth more alive.
+        if o.rider != NOBODY || (o.kind == STEED && o.act == STUN && s.mount == NOBODY) { continue }
         let d = far(me, o.body)
         if d > sight || std.f32.abs(o.body.z - me.z) > 5.0 + 2.0 * s.scale { continue }
         let threat = o.scale / s.scale
@@ -121,6 +123,18 @@ priv fn World.steer(mut w: World, i: u64, mut s: Soul) {
         s.want.yaw = std.f32.atan2(gy, gx)
         if (s.relic == NAIL || s.relic == HORN) && w.board[0] != NOBODY && w.souls[w.board[0].to_u64()].rank >= RANK_BEACON && w.dice.roll() < 0.004 { buttons = buttons | B_RELIC }
     }
+    if s.mount == NOBODY && !s.mind.fleeing {
+        for id in w.broken {
+            let o = w.souls[id.to_u64()].body
+            let d = far(me, o)
+            if d > 9.0 { continue }
+            gx = o.x - me.x
+            gy = o.y - me.y
+            // Slower than a player with a finger on the key.
+            if d < 2.6 + s.scale && w.dice.roll() < 0.02 { buttons = buttons | B_RIDE }
+            break
+        }
+    } else if s.mount != NOBODY && w.dice.roll() < 0.0006 { buttons = buttons | B_RIDE }
     let long = std.f32.max(std.f32.sqrt(gx * gx + gy * gy), 0.01)
     let mx = gx / long
     let my = gy / long

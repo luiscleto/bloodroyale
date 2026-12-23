@@ -4,7 +4,7 @@
 /// A frame from a player is one message: a byte of kind and a body.
 namespace royale.hell
 
-pub const VERSION: u8 = 2
+pub const VERSION: u8 = 3
 
 pub const M_HELLO: u8 = 1
 pub const M_SNAP: u8 = 2
@@ -15,6 +15,8 @@ pub const M_BOARD: u8 = 6
 pub const M_NAMES: u8 = 7
 pub const M_HALL: u8 = 8
 pub const M_SHOTS: u8 = 9
+/// Who sits on what, two numbers a pair.
+pub const M_RIDES: u8 = 10
 
 pub const P_JOIN: u8 = 1
 pub const P_WANT: u8 = 2
@@ -60,12 +62,13 @@ pub struct Viewer {
     tells: u64
     names_rev: u32
     hall_rev: u32
+    rides_rev: u32
     /// How far the sight of a crowded arena is pulled in.
     zoom: f32
 }
 
 pub fn Viewer.new(id: u32) -> Viewer {
-    Viewer { id, budget: BUDGET, age: 0, cursor: 0, synced: [], told: [], spin: 0, tells: id.to_u64(), names_rev: 0, hall_rev: 0, zoom: 1.0 }
+    Viewer { id, budget: BUDGET, age: 0, cursor: 0, synced: [], told: [], spin: 0, tells: id.to_u64(), names_rev: 0, hall_rev: 0, rides_rev: 0, zoom: 1.0 }
 }
 
 priv fn open(mut out: std.bytes.Bytes, kind: u8) -> u64 {
@@ -102,6 +105,7 @@ pub fn World.tell(w: World, mut v: Viewer, mut out: std.bytes.Bytes) {
         v.told = Vec.filled(w.souls.len(), Told {})
         v.spin = 0
         v.names_rev = w.names_rev.wrapping_sub(1)
+        v.rides_rev = w.rides_rev.wrapping_sub(1)
         let at = open(mut out, M_HELLO)
         out.push_byte(VERSION)
         out.push_u32_le(v.id)
@@ -115,6 +119,12 @@ pub fn World.tell(w: World, mut v: Viewer, mut out: std.bytes.Bytes) {
         v.hall_rev = w.hall_rev
         let at = open(mut out, M_HALL)
         out.push_str(w.hall.encode())
+        close(mut out, at)
+    }
+    if v.rides_rev != w.rides_rev && v.tells % 4 == 0 {
+        v.rides_rev = w.rides_rev
+        let at = open(mut out, M_RIDES)
+        for i in 0..w.souls.len() { if w.souls[i].mount != NOBODY { push_id(mut out, i.to_u32()); push_id(mut out, w.souls[i].mount) } }
         close(mut out, at)
     }
     w.tell_souls(mut v, mut out)
@@ -154,6 +164,8 @@ priv fn World.tell_souls(w: World, mut v: Viewer, mut out: std.bytes.Bytes) {
     out.push_byte(if w.humble(v.id.to_u64()) { 1 } else { 0 })
     out.push_u32_le(me.kills)
     out.push_u32_le(me.killer)
+    push_id(mut out, me.mount)
+    out.push_byte(std.num.min(me.streak, 255).to_u8())
 
     // Near demons every time, far ones now and then. Those worth fearing are never forgotten.
     let from = out.len()
@@ -269,7 +281,7 @@ pub fn read_told(b: [u8], mut at: u64, mut next: u64, mut told: Vec<Told>) -> Op
 }
 
 /// Events that only splash and clatter: their two numbers are told to within one part in a hundred.
-pub fn is_light(kind: u8) -> bool { kind == E_HIT || kind == E_CLANG || kind == E_DRINK || kind == E_ROT || kind == E_PICK }
+pub fn is_light(kind: u8) -> bool { kind == E_HIT || kind == E_CLANG || kind == E_DRINK || kind == E_ROT || kind == E_PICK || kind == E_MOUNT || kind == E_FIRE || kind == E_SPLAT || kind == E_BROKEN }
 pub fn event_bytes(kind: u8) -> u64 { if is_light(kind) { 15 } else { 19 } }
 
 priv fn World.tell_events(w: World, v: Viewer, mut out: std.bytes.Bytes) {
@@ -283,7 +295,9 @@ priv fn World.tell_events(w: World, v: Viewer, mut out: std.bytes.Bytes) {
         let mine = e.a == v.id || e.b == v.id
         let sight: f32 = match e.kind {
             E_HIT | E_CLANG => 45.0
-            E_DRINK | E_ROT | E_PICK => 80.0
+            E_DRINK | E_ROT | E_PICK | E_SPLAT | E_BROKEN => 80.0
+            E_FIRE | E_MOUNT | E_LOB => 110.0
+            E_ROAR => 260.0
             E_KILL => if e.f >= RANK_AT[HORROR.to_u64()] { 1000.0 } else { 110.0 }
             E_WAVE | E_MAW => 130.0
             E_MOULT => if e.f >= 4.0 { 1000.0 } else { 130.0 }
@@ -314,6 +328,7 @@ priv fn World.tell_shots(w: World, v: Viewer, mut out: std.bytes.Bytes) {
     let n: u64 = 0
     for s in w.shots {
         if n >= 60 { break }
+        if s.kind == GLOB || s.kind == WEB { continue }
         out.push_byte(s.kind)
         push_at(mut out, s.x, s.y, s.z)
         n += 1
@@ -548,7 +563,10 @@ pub fn World.hear(mut w: World, id: u32, packet: [u8]) {
     let i = id.to_u64()
     if i >= w.souls.len() || !w.souls[i].player || packet.len() != 9 || packet[0] != P_WANT { return }
     let want = read_want(packet)
-    w.souls[i].held = want.buttons
+    let asks = want.buttons & B_RIDE != 0
+    if asks && w.souls[i].asked { want.buttons = want.buttons & ~B_RIDE }
+    w.souls[i].asked = asks
+    w.souls[i].held = want.buttons & ~B_RIDE
     want.buttons = want.buttons | w.souls[i].want.buttons
     w.souls[i].want = want
     w.souls[i].seq = u16_at(packet, 1)

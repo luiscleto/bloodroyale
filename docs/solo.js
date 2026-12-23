@@ -42,5 +42,6 @@ onmessage = async ({ data }) => {
   if (data.say) b.lend(data.say, (at, n) => b.x.solo_hear(handle, at, n))
   if (data.watch) b.x.solo_watch(handle)
   if (data.bless) b.x.solo_bless(handle, data.bless)
+  if (data.summon) b.x.solo_summon(handle, data.summon, +!!data.kneel)
   if (data.awake !== undefined) awake = data.awake
 }

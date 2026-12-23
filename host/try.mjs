@@ -29,7 +29,7 @@ function rawHttpGet(port, reqPath) {
 }
 
 // Hits, clangs, drinks, rot and pickups are told in fewer bytes.
-const LIGHT = new Set([1, 2, 4, 13, 11]);
+const LIGHT = new Set([1, 2, 4, 13, 11, 14, 15, 17, 19]);
 
 function parseServerFrame(buf, expectedSouls) {
   const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
@@ -49,12 +49,12 @@ function parseServerFrame(buf, expectedSouls) {
       const ver = buf[off];
       const id = view.getUint32(off + 1, true);
       const souls = view.getUint32(off + 17, true);
-      if (ver !== 2) return { ok: false, err: `M_HELLO version=${ver}` };
+      if (ver !== 3) return { ok: false, err: `M_HELLO version=${ver}` };
       if (souls !== expectedSouls) return { ok: false, err: `M_HELLO souls=${souls}` };
       helloId = id;
     } else if (kind === 2) { // M_SNAP
-      if (len < 120) return { ok: false, err: `M_SNAP len=${len}` };
-      let p = off + 120, next = 0;
+      if (len < 123) return { ok: false, err: `M_SNAP len=${len}` };
+      let p = off + 123, next = 0;
       while (p < off + len) {
         let i = next + buf[p++];
         if (buf[p - 1] === 255) { i = view.getUint16(p, true); p += 2; }
@@ -100,6 +100,8 @@ function parseServerFrame(buf, expectedSouls) {
       if (p !== len) return { ok: false, err: `M_NAMES overrun p=${p} len=${len}` };
     } else if (kind === 8) { // M_HALL
       new TextDecoder("utf-8", { fatal: true }).decode(buf.subarray(off, off + len));
+    } else if (kind === 10) { // M_RIDES
+      if (len % 4 !== 0) return { ok: false, err: `M_RIDES len=${len}` };
     } else if (kind === 9) { // M_SHOTS
       if (len % 7 !== 0) return { ok: false, err: `M_SHOTS len=${len}` };
     } else {
@@ -234,7 +236,7 @@ try {
   assert(rArena.headers.get("access-control-allow-origin") === "*", `CORS header missing`);
   const info0 = await rArena.json();
   assert(
-    info0.name === "Try Arena" && info0.souls === SOULS && info0.players === 0 && info0.most === MAX_PLAYERS && info0.version === 2,
+    info0.name === "Try Arena" && info0.souls === SOULS && info0.players === 0 && info0.most === MAX_PLAYERS && info0.version === 3,
     `bad /arena.json: ${JSON.stringify(info0)}`,
   );
 

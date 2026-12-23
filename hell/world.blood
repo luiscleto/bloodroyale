@@ -21,6 +21,16 @@ pub const E_HORN: u8 = 10
 pub const E_PICK: u8 = 11
 pub const E_NAILED: u8 = 12
 pub const E_ROT: u8 = 13
+pub const E_MOUNT: u8 = 14
+pub const E_FIRE: u8 = 15
+pub const E_ROAR: u8 = 16
+pub const E_SPLAT: u8 = 17
+/// A behemoth climbs out of the ground.
+pub const E_ARRIVE: u8 = 18
+/// Something can be ridden, if anybody is quick.
+pub const E_BROKEN: u8 = 19
+/// Something was spat: `b` is what, `f` which way, `g` how far.
+pub const E_LOB: u8 = 20
 
 /// `a` did it, `b` suffered it. What `f` and `g` mean depends on the kind.
 @derive(Copy)
@@ -90,6 +100,12 @@ pub struct World {
     pub shots: Vec<Shot>
     pub things: Vec<Thing>
     pub chunks: Vec<Chunk>
+    pub fires: Vec<Fire>
+    /// Behemoths that are up, and steeds that are down.
+    pub giants: Vec<u32>
+    pub broken: Vec<u32>
+    /// Rises when somebody mounts or falls.
+    pub rides_rev: u32
     pub events: Vec<Event>
     /// The strongest, first to last, a few times a second.
     pub board: [u32; 8]
@@ -122,7 +138,7 @@ pub fn World.new(seed: u64, souls: u64) -> World {
     let w = World {
         ground: Ground.new(seed), souls: Vec.filled(n, Soul {}), names: []
         dice: Dice.new(seed + 77), tick: 0, time: 0.0, tide: LOW_TIDE
-        waves: [], shots: [], things: [], chunks: [], events: []
+        waves: [], shots: [], things: [], chunks: [], fires: [], giants: [], broken: [], rides_rev: 1, events: []
         board: [NOBODY; 8], tithe: 0.0, next_relic: 8.0, next_wave: 1, lures: [Lure {}; 5]
         priest: NOBODY, rite: 0.0, glory: -1.0, risen: .None
         journal: [], forgotten: 0, age: 1, hall: Hall {}, names_rev: 1, hall_rev: 1
@@ -131,9 +147,16 @@ pub fn World.new(seed: u64, souls: u64) -> World {
     for i in 0..n {
         w.names.push("")
         w.souls[i].mind.nerve = w.dice.roll()
-        w.souls[i].back = w.dice.between(0.0, 3.0)
+        w.souls[i].kind = kind_of(i, n)
+        w.souls[i].back = w.first_back(i)
     }
     w
+}
+
+/// The first of each comes sooner than the next, but nobody meets a behemoth in the first minute.
+priv fn World.first_back(mut w: World, i: u64) -> f32 {
+    let b = breed(w.souls[i].kind)
+    if is_giant(w.souls[i].kind) { w.dice.between(50.0, 300.0) } else { w.dice.between(0.0, b.late * 0.5 + 1.5) }
 }
 
 /// Where the sea lies when nobody is praying, and how far a rite pulls it up.
@@ -144,7 +167,7 @@ pub const ALTAR: f32 = 26.0
 
 pub fn World.name(w: World, id: u32) -> str {
     if id.to_u64() >= w.souls.len() { return "the tide" }
-    if w.names[id.to_u64()].len() > 0 { w.names[id.to_u64()].clone() } else { demon_name(w.ground.seed, id) }
+    if w.names[id.to_u64()].len() > 0 { w.names[id.to_u64()].clone() } else { soul_name(w.ground.seed, id, w.souls.len()) }
 }
 
 // Players
@@ -155,11 +178,12 @@ pub fn World.join(mut w: World, name: str) -> Option<u32> {
     let best: Option<u64> = .None
     let least: f32 = 1000000.0
     for i in 0..w.souls.len() {
-        if w.souls[i].player { continue }
+        if w.souls[i].player || w.souls[i].beast() { continue }
         let worth = if w.souls[i].life == Life.Gone { -1.0 } else { w.souls[i].power }
         if worth < least { least = worth; best = .Some(i) }
     }
     let .Some(i) = best else { return .None }
+    w.unseat(i, false)
     let lives = w.souls[i].lives
     w.souls[i] = Soul { player: true, lives }
     w.names[i] = tidy(name)
@@ -211,6 +235,7 @@ pub fn World.step(mut w: World) {
     w.fly_waves()
     w.fly_shots()
     w.watch_things()
+    w.keep_fires()
     w.fall_chunks()
     w.erode()
     w.note_ground()
@@ -235,21 +260,36 @@ priv fn World.again(mut w: World) {
     w.shots.clear()
     w.things.clear()
     w.chunks.clear()
+    w.fires.clear()
+    w.rides_rev = w.rides_rev.wrapping_add(1)
     w.forgotten += w.journal.len()
     w.journal.clear()
-    for s in mut w.souls { s = Soul { player: s.player, lives: s.lives, mind: Mind { nerve: s.mind.nerve }, back: w.dice.between(0.0, 2.0) } }
+    for i in 0..w.souls.len() {
+        let s = w.souls[i]
+        w.souls[i] = Soul { kind: s.kind, player: s.player, lives: s.lives, mind: Mind { nerve: s.mind.nerve }, back: 0.0 }
+        w.souls[i].back = w.first_back(i)
+    }
 }
 
 /// Files every living soul under the cell it stands in.
-priv fn World.sort(mut w: World) {
+fn World.sort(mut w: World) {
     for n in mut w.first { n = 0 }
-    for s in w.souls { if s.up() { w.first[cell_of(s.body.x, s.body.y) + 1] += 1 } }
+    w.giants.clear()
+    w.broken.clear()
+    for i in 0..w.souls.len() {
+        let s = w.souls[i]
+        if !s.up() { continue }
+        // Behemoths are too wide for the grid. `near` looks at each of them instead.
+        if is_giant(s.kind) { w.giants.push(i.to_u32()); continue }
+        if s.kind == STEED && s.act == STUN && s.rider == NOBODY { w.broken.push(i.to_u32()) }
+        w.first[cell_of(s.body.x, s.body.y) + 1] += 1
+    }
     for c in 1..w.first.len() { w.first[c] += w.first[c - 1] }
     // Filling from the back turns each cell's end into its start.
     let i = w.souls.len()
     while i > 0 {
         i -= 1
-        if !w.souls[i].up() { continue }
+        if !w.souls[i].up() || is_giant(w.souls[i].kind) { continue }
         let c = cell_of(w.souls[i].body.x, w.souls[i].body.y) + 1
         w.first[c] -= 1
         w.ids[w.first[c].to_u64()] = i.to_u32()
@@ -274,11 +314,16 @@ pub fn World.near(w: World, x: f32, y: f32, r: f32, mut out: Vec<u32>) {
         let to = if last < w.first.len() { w.first[last].to_u64() } else { w.alive() }
         for k in from..to { out.push(w.ids[k]) }
     }
+    for id in w.giants {
+        let b = w.souls[id.to_u64()].body
+        let wide = r + 8.0
+        if std.f32.abs(b.x - x) < wide && std.f32.abs(b.y - y) < wide { out.push(id) }
+    }
 }
 
 priv fn World.alive(w: World) -> u64 {
     let n: u64 = 0
-    for s in w.souls { if s.up() { n += 1 } }
+    for s in w.souls { if s.up() && !is_giant(s.kind) { n += 1 } }
     n
 }
 
@@ -286,7 +331,7 @@ fn World.rank(mut w: World) {
     let top: [u32; 8] = [NOBODY; 8]
     let worth: [f32; 8] = [0.0; 8]
     for i in 0..w.souls.len() {
-        if !w.souls[i].up() { continue }
+        if !w.souls[i].up() || w.souls[i].beast() { continue }
         let p = w.souls[i].power
         if p <= worth[7] { continue }
         let k: u64 = 7
@@ -398,7 +443,7 @@ priv fn World.live(mut w: World, i: u64) {
     match w.souls[i].life {
         .Gone => {
             w.souls[i].back -= TICK
-            if w.souls[i].back <= 0.0 && w.glory < 0.0 { w.rise(i) }
+            if w.souls[i].back <= 0.0 && w.glory < 0.0 { if w.souls[i].beast() { w.whelp(i) } else { w.rise(i) } }
             return
         }
         .Rising => {
@@ -413,25 +458,74 @@ priv fn World.live(mut w: World, i: u64) {
         }
         .Alive => ()
     }
+    if w.souls[i].rider != NOBODY { w.carry(i); return }
+    if w.souls[i].beast() { w.live_beast(i); return }
     if !w.souls[i].player { w.think(i) }
     w.cool(i)
     w.act(i)
+    if w.souls[i].mount != NOBODY { w.gallop(i) }
     // A press shorter than a tick still counts once.
     w.souls[i].want.buttons = w.souls[i].held
     let s = w.souls[i]
     let b = s.body
-    step_body(mut b, s.want, w.ground.top, s.scale, s.haste(), s.act, TICK)
+    step_body(mut b, s.want, w.ground.top, s.gait(), s.act, TICK)
     w.souls[i].body = b
     // Wading is safe up to the waist. The big wade deeper.
-    if w.tide > b.z + 0.95 * s.scale && w.glory < 0.0 {
+    if w.tide > b.z + (if s.mount != NOBODY { 1.9 } else { 0.95 }) * s.scale && w.glory < 0.0 {
         w.souls[i].hp -= s.max_hp() * 0.16 * TICK
         w.souls[i].quiet = 0.0
         if w.souls[i].hp <= 0.0 { w.kill(i, NOBODY) }
     }
 }
 
+fn World.live_beast(mut w: World, i: u64) {
+    let s = w.souls[i]
+    s.act_t += TICK
+    s.cool_wave = std.f32.max(s.cool_wave - TICK, 0.0)
+    s.cool_slam = std.f32.max(s.cool_slam - TICK, 0.0)
+    s.cool_dash = std.f32.max(s.cool_dash - TICK, 0.0)
+    s.guard = std.f32.max(s.guard - TICK, 0.0)
+    s.frenzy = std.f32.max(s.frenzy - TICK, 0.0)
+    s.trod = std.f32.max(s.trod - TICK, 0.0)
+    s.quiet += TICK
+    if s.quiet > 10.0 { s.hp = std.f32.min(s.hp + s.max_hp() * 0.03 * TICK, s.max_hp()) }
+    // A steed nobody rode gets up angrier than it went down.
+    if s.kind == STEED && s.act == STUN && s.act_t > 1.2 && s.hp < s.max_hp() * 0.5 { s.hp = s.max_hp() * 0.6; s.frenzy = 5.0 }
+    w.souls[i] = s
+    if s.act != STUN { w.prowl(i) }
+    w.beast_act(i)
+    let o = w.souls[i]
+    if !o.up() { return }
+    let b = o.body
+    step_body(mut b, o.want, w.ground.top, o.gait(), o.act, TICK)
+    w.souls[i].body = b
+    if is_giant(o.kind) {
+        // Every step of a colossus is felt.
+        let go = std.f32.sqrt(b.vx * b.vx + b.vy * b.vy)
+        w.souls[i].since += go * TICK
+        if o.kind == COLOSSUS && w.souls[i].since > 7.0 { w.souls[i].since = 0.0; w.dig(b.x, b.y, b.z, 3.0) }
+        return
+    }
+    if w.tide > b.z + 0.95 * o.scale && w.glory < 0.0 {
+        w.souls[i].hp -= o.max_hp() * 0.16 * TICK
+        if w.souls[i].hp <= 0.0 { w.kill(i, NOBODY) }
+    }
+}
+
+/// Hooves do harm of their own, and a charge leaves the ground on fire.
+priv fn World.gallop(mut w: World, i: u64) {
+    let s = w.souls[i]
+    let charging = s.act == CHARGE
+    w.trample(i, bite_of(s.scale) * (if charging { 1.5 } else { 0.45 }))
+    if charging && w.tick % 3 == 0 { w.burn(i.to_u32(), s.body.x, s.body.y, 0.8 + 0.4 * s.scale, 3.0, 5.0 + 4.0 * s.scale) }
+}
+
 priv fn World.cool(mut w: World, i: u64) {
     let s = w.souls[i]
+    s.trod = std.f32.max(s.trod - TICK, 0.0)
+    s.since += TICK
+    s.fed += TICK
+    if s.fed > 5.0 { s.streak = 0 }
     s.act_t += TICK
     s.cool_wave = std.f32.max(s.cool_wave - TICK, 0.0)
     s.cool_slam = std.f32.max(s.cool_slam - TICK, 0.0)
@@ -468,6 +562,11 @@ priv fn World.cool(mut w: World, i: u64) {
 pub fn act_secs(act: u8, scale: f32) -> f32 {
     match act {
         SWING => swing_of(scale)
+        BACKHAND => swing_of(scale) * 0.92
+        CHOP => swing_of(scale) * 1.4
+        SPIN => 0.62 * std.f32.pow(scale, 0.3)
+        CHARGE => 0.9
+        SPIT => 0.8
         WAVE => 0.55
         LEAP => 2.5
         SLAM => 0.45
@@ -482,9 +581,10 @@ pub fn act_secs(act: u8, scale: f32) -> f32 {
 priv fn World.act(mut w: World, i: u64) {
     let s = w.souls[i]
     let b = s.want.buttons
+    if b & B_RIDE != 0 && s.act != STUN && s.act != MOULT { w.ride(i) }
     if s.act != IDLE {
         // The blow lands part of the way in.
-        if s.act == SWING && !s.struck && s.act_t > 0.4 * swing_of(s.scale) { w.souls[i].struck = true; w.cleave(i) }
+        if is_blow(s.act) && !s.struck && s.act_t > 0.4 * act_secs(s.act, s.scale) { w.souls[i].struck = true; w.cleave(i) }
         if s.act == WAVE && !s.struck && s.act_t > 0.25 { w.souls[i].struck = true; w.loose(i) }
         if s.act == THROW && !s.struck && s.act_t > 0.15 { w.souls[i].struck = true; w.use_relic(i) }
         if s.act == MOULT && !s.struck && s.act_t > 0.7 { w.souls[i].struck = true; w.burst(i) }
@@ -495,6 +595,8 @@ priv fn World.act(mut w: World, i: u64) {
     if b & B_RELIC != 0 && s.relic != NOTHING {
         w.souls[i].begin(THROW)
     } else if b & B_SLAM != 0 && s.rank >= RANK_SLAM && s.cool_slam <= 0.0 {
+        // A leap from the saddle leaves the saddle.
+        w.unseat(i, false)
         w.souls[i].begin(LEAP)
         w.souls[i].cool_slam = 6.0
         w.souls[i].body.vz = 11.0 + 0.8 * s.scale
@@ -505,19 +607,20 @@ priv fn World.act(mut w: World, i: u64) {
         w.souls[i].begin(WAVE)
         w.souls[i].cool_wave = 2.4
     } else if b & B_DASH != 0 && s.cool_dash <= 0.0 {
-        w.souls[i].begin(DASH)
-        w.souls[i].cool_dash = 2.2
+        let riding = s.mount != NOBODY
+        w.souls[i].begin(if riding { CHARGE } else { DASH })
+        w.souls[i].cool_dash = if riding { 3.2 } else { 2.2 }
         w.souls[i].guard = std.f32.max(s.guard, 0.18)
         let still = s.want.mx * s.want.mx + s.want.my * s.want.my < 0.05
         let (sin, cos) = std.f32.sin_cos(s.want.yaw)
-        let go = speed_of(s.scale) * 2.9
+        let go = speed_of(s.scale) * (if riding { 2.6 } else { 2.9 })
         w.souls[i].body.vx = (if still { cos } else { s.want.mx }) * go
         w.souls[i].body.vy = (if still { sin } else { s.want.my }) * go
     } else if b & B_SWING != 0 {
-        w.souls[i].begin(SWING)
+        w.souls[i].begin(next_blow(s.last, s.since, s.body, s.mount != NOBODY))
     }
     if b & B_JUMP != 0 && !w.souls[i].body.air && w.souls[i].act != LEAP {
-        w.souls[i].body.vz = leap_of(s.scale)
+        w.souls[i].body.vz = leap_of(s.scale) * (if s.mount != NOBODY { 1.3 } else { 1.0 })
         w.souls[i].body.air = true
     }
 }
@@ -528,23 +631,26 @@ pub fn far(a: Body, b: Body) -> f32 { std.f32.sqrt((a.x - b.x) * (a.x - b.x) + (
 priv fn World.cleave(mut w: World, i: u64) {
     let s = w.souls[i]
     let (sin, cos) = std.f32.sin_cos(s.body.yaw)
-    let reach = reach_of(s.scale)
+    // A chain ends in the heaviest blow, which is also the narrowest. A spin has no front.
+    let (much, wide, long, up): (f32, f32, f32, f32) = match s.act { BACKHAND => (1.1, 0.1, 1.0, 1.5), CHOP => (2.0, 0.55, 1.2, 5.0), SPIN => (1.15, -2.0, 1.1, 3.0), _ => (1.0, 0.25, 1.0, 1.5) }
+    let reach = reach_of(s.scale) * long * (if s.mount != NOBODY { 1.35 } else { 1.0 })
     let near: Vec<u32> = []
     w.near(s.body.x, s.body.y, reach + 4.0, mut near)
-    let bite = bite_of(s.scale) * (if s.frenzy > 0.0 { 1.4 } else { 1.0 })
+    let bite = bite_of(s.scale) * much * (if s.frenzy > 0.0 { 1.4 } else { 1.0 })
     for id in near {
         let v = id.to_u64()
-        if v == i { continue }
+        if v == i || id == s.mount { continue }
         let o = w.souls[v]
         let d = far(s.body, o.body)
-        if d > reach + girth_of(o.scale) { continue }
+        let girth = girth_of(o.scale) * (if o.beast() { breed(o.kind).girth } else { 1.0 })
+        if d > reach + girth { continue }
         if o.body.z > s.body.z + 2.2 * s.scale + 0.8 || s.body.z > o.body.z + 2.0 * o.scale + 0.8 { continue }
         let ahead = ((o.body.x - s.body.x) * cos + (o.body.y - s.body.y) * sin) / std.f32.max(d, 0.01)
-        if ahead < 0.25 && d > girth_of(s.scale) + girth_of(o.scale) { continue }
+        if ahead < wide && d > girth_of(s.scale) + girth { continue }
         // Two axes meeting: neither gets through whole.
-        let parry = o.act == SWING && !o.struck && o.scale > s.scale * 0.6 && w.dice.roll() < 0.35
-        let push = 5.0 * s.scale
-        w.hurt(v, i.to_u32(), if parry { bite * 0.3 } else { bite }, cos * push, sin * push, 1.5)
+        let parry = !o.beast() && is_blow(o.act) && !o.struck && o.scale > s.scale * 0.6 && w.dice.roll() < 0.35
+        let push = (if s.act == CHOP { 11.0 } else { 5.0 }) * s.scale
+        w.hurt(v, i.to_u32(), if parry { bite * 0.3 } else { bite }, cos * push, sin * push, up)
         if parry { w.events.push(Event { kind: E_CLANG, a: i.to_u32(), b: id, x: o.body.x, y: o.body.y, z: o.body.z + o.scale }) }
     }
 }
@@ -586,7 +692,7 @@ priv fn World.burst(mut w: World, i: u64) {
 }
 
 /// Hurts and throws everybody within `r` but `spare`, and digs a hole in the dead.
-priv fn World.blast(mut w: World, by: u32, x: f32, y: f32, z: f32, r: f32, bite: f32, push: f32, spare: u64) {
+fn World.blast(mut w: World, by: u32, x: f32, y: f32, z: f32, r: f32, bite: f32, push: f32, spare: u64) {
     let near: Vec<u32> = []
     w.near(x, y, r + 3.0, mut near)
     for id in near {
@@ -605,7 +711,7 @@ priv fn World.blast(mut w: World, by: u32, x: f32, y: f32, z: f32, r: f32, bite:
 }
 
 /// Throws the dead out of a bowl of radius `r`.
-priv fn World.dig(mut w: World, x: f32, y: f32, z: f32, r: f32) {
+fn World.dig(mut w: World, x: f32, y: f32, z: f32, r: f32) {
     let reach = std.f32.ceil(r / VOX)
     let n = reach.to_i64()
     for oy in -n..=n {
@@ -663,10 +769,21 @@ priv fn World.fall_chunks(mut w: World) {
 // ------------------------
 
 /// `(kx, ky, kz)` throws the victim, less the bigger it is.
-priv fn World.hurt(mut w: World, v: u64, by: u32, amount: f32, kx: f32, ky: f32, kz: f32) {
+fn World.hurt(mut w: World, v: u64, by: u32, amount: f32, kx: f32, ky: f32, kz: f32) {
     let o = w.souls[v]
     if !o.up() || o.guard > 0.0 || o.act == MOULT || w.glory >= 0.0 { return }
+    // Nobody hurts what they ride, and a saddle is a good place to be hit in.
+    if by != NOBODY && w.souls[by.to_u64()].mount == v.to_u32() { return }
+    let amount = amount * (if o.mount != NOBODY || o.rider != NOBODY { 0.55 } else { 1.0 })
     o.hp -= amount
+    if o.kind == STEED && o.rider == NOBODY && o.act != STUN && o.hp < o.max_hp() * 0.4 {
+        // Broken, but not dead: it kneels for whoever comes first.
+        o.hp = std.f32.max(o.hp, o.max_hp() * 0.25)
+        o.begin(STUN)
+        o.act_t = -4.6
+        o.guard = 1.3
+        w.events.push(Event { kind: E_BROKEN, a: by, b: v.to_u32(), x: o.body.x, y: o.body.y, z: o.body.z, g: o.scale })
+    }
     o.quiet = 0.0
     if by != NOBODY { o.remember(by, amount) }
     let heft = o.scale * o.scale
@@ -674,7 +791,7 @@ priv fn World.hurt(mut w: World, v: u64, by: u32, amount: f32, kx: f32, ky: f32,
     o.body.vy += ky / heft
     if kz / heft > 1.2 { o.body.vz += kz / heft; o.body.air = true }
     // Being hit by something much bigger knocks the wind out.
-    if amount > o.max_hp() * 0.45 && o.act != STUN && o.hp > 0.0 { o.begin(STUN); o.act_t = 0.8 }
+    if amount > o.max_hp() * 0.45 && o.act != STUN && o.kind != STEED && o.hp > 0.0 { o.begin(STUN); o.act_t = 0.8 }
     w.souls[v] = o
     if w.events.len() < 4000 {
         w.events.push(Event { kind: E_HIT, a: by, b: v.to_u32(), x: o.body.x, y: o.body.y, z: o.body.z + o.scale, f: amount, g: o.scale })
@@ -689,15 +806,24 @@ fn World.kill(mut w: World, v: u64, by: u32) {
     w.souls[v].life = .Dying
     w.souls[v].begin(DEATH)
     w.souls[v].killer = by
-    w.souls[v].back = if o.player { 2.5 } else { w.dice.between(0.5, 3.0) }
+    let b = breed(o.kind)
+    w.souls[v].back = if o.player { 2.5 } else { w.dice.between(b.soon, b.late) }
+    if o.mount != NOBODY { w.unseat(v, false) }
+    if o.rider != NOBODY { w.unseat(o.rider.to_u64(), true); w.souls[v].rider = NOBODY }
+    if o.kind == BLOAT {
+        w.events.push(Event { kind: E_BOOM, a: v.to_u32(), x: o.body.x, y: o.body.y, z: o.body.z + 0.5, f: 2.0 + 1.6 * o.scale })
+        w.blast(v.to_u32(), o.body.x, o.body.y, o.body.z, 2.0 + 1.6 * o.scale, 26.0 * o.scale, 12.0, v)
+        w.burn(v.to_u32(), o.body.x, o.body.y, 1.2 + 0.8 * o.scale, 5.0, 8.0)
+    }
     let blood = 1.0 + o.power
-    let lost = blood * tithe_of(o.power)
+    // What a beast was worth is mostly paid out.
+    let lost = blood * (if o.beast() { 0.35 } else { tithe_of(o.power) })
     let total: f32 = 0.0
     for g in o.grudges { if g.dealt > 0.0 && g.who != NOBODY && w.souls[g.who.to_u64()].up() { total += g.dealt } }
     if total <= 0.0 { lost = blood }
     w.tithe += lost
     w.events.push(Event { kind: E_KILL, a: by, b: v.to_u32(), x: o.body.x, y: o.body.y, z: o.body.z, f: o.power, g: o.scale })
-    if by != NOBODY && w.souls[by.to_u64()].up() { w.souls[by.to_u64()].kills += 1 }
+    if by != NOBODY && w.souls[by.to_u64()].up() { w.fed(by.to_u64()) }
     if total <= 0.0 { return }
     for g in o.grudges {
         if g.dealt <= 0.0 || g.who == NOBODY || !w.souls[g.who.to_u64()].up() { continue }
@@ -707,8 +833,24 @@ fn World.kill(mut w: World, v: u64, by: u32) {
     }
 }
 
+/// Five kills in a row, each within five seconds of the last, and the killer loses its mind.
+priv fn World.fed(mut w: World, i: u64) {
+    let s = w.souls[i]
+    s.kills += 1
+    s.streak += 1
+    s.fed = 0.0
+    if s.streak >= 5 && s.streak % 5 == 0 && !s.beast() { s.frenzy = std.f32.max(s.frenzy, 7.0) }
+    w.souls[i] = s
+}
+
 fn World.drink(mut w: World, i: u64, part: f32) {
     let s = w.souls[i]
+    if s.beast() {
+        // Beasts only eat.
+        w.souls[i].hp = std.f32.min(s.hp + s.max_hp() * std.f32.min(part / (s.power + 1.0), 0.3), s.max_hp())
+        w.tithe += part
+        return
+    }
     let hurt = s.hp / s.max_hp()
     s.power += part
     s.best = std.f32.max(s.best, s.power)
@@ -730,9 +872,9 @@ fn World.drink(mut w: World, i: u64, part: f32) {
 /// What is left of a body falls to the ground and stays.
 priv fn World.crumble(mut w: World, i: u64) {
     let s = w.souls[i]
-    let n = std.f32.clamp(9.0 * std.f32.pow(s.scale, 2.3), 9.0, 700.0).to_u64()
+    let n = std.f32.clamp(9.0 * std.f32.pow(s.scale, 2.3), 9.0, if is_giant(s.kind) { 4200.0 } else { 700.0 }).to_u64() * (if is_giant(s.kind) { 3 } else { 1 })
     for _ in 0..n {
-        let r = girth_of(s.scale) * 1.6 * std.f32.sqrt(w.dice.roll())
+        let r = girth_of(s.scale) * (if s.beast() { 2.1 * breed(s.kind).girth } else { 1.6 }) * std.f32.sqrt(w.dice.roll())
         let (sin, cos) = std.f32.sin_cos(w.dice.between(0.0, std.f32.TAU))
         let k = w.dice.roll()
         let kind = if k < 0.5 { FLESH } else if k < 0.8 { BONE } else { GORE }
@@ -761,7 +903,7 @@ priv fn World.rise(mut w: World, i: u64) {
 }
 
 /// The driest, safest of a few random places.
-priv fn World.somewhere(mut w: World, tries: u64) -> (f32, f32) {
+fn World.somewhere(mut w: World, tries: u64) -> (f32, f32) {
     let bx = WORLD / 2.0 + 30.0
     let by = WORLD / 2.0
     let best: f32 = -1000000.0
@@ -789,14 +931,17 @@ priv fn World.somewhere(mut w: World, tries: u64) -> (f32, f32) {
 priv fn World.shove(mut w: World) {
     let near: Vec<u32> = []
     for i in 0..w.souls.len() {
-        if !w.souls[i].up() { continue }
+        if !w.souls[i].up() || w.souls[i].rider != NOBODY { continue }
         let s = w.souls[i]
-        let r = girth_of(s.scale)
+        // Nothing touches a wyrm under the ground.
+        if s.kind == WYRM && s.act == LEAP { continue }
+        let r = girth_of(s.scale) * (if s.beast() { 0.8 * breed(s.kind).girth } else if s.mount != NOBODY { 1.4 } else { 1.0 })
         w.near(s.body.x, s.body.y, r + 0.45, mut near)
         for id in near {
             let v = id.to_u64()
             if v == i { continue }
             let o = w.souls[v]
+            if o.rider != NOBODY || is_giant(o.kind) && !is_giant(s.kind) { continue }
             // The bigger of two does the pushing, so that each pair is handled once.
             if o.scale > s.scale || (o.scale == s.scale && v < i) { continue }
             let dx = o.body.x - s.body.x
@@ -861,12 +1006,12 @@ priv fn World.fly_waves(mut w: World) {
         for id in near {
             let i = id.to_u64()
             let o = w.souls[i]
-            if id == v.owner || o.last_wave == v.id { continue }
+            if id == v.owner || o.last_wave == v.id || (v.owner.to_u64() < w.souls.len() && w.souls[v.owner.to_u64()].mount == id) { continue }
             let dx = o.body.x - v.x
             let dy = o.body.y - v.y
             let ahead = dx * v.dx + dy * v.dy
             let side = dy * v.dx - dx * v.dy
-            let r = girth_of(o.scale)
+            let r = girth_of(o.scale) * (if o.beast() { breed(o.kind).girth } else { 1.0 })
             if std.f32.abs(ahead) > go + r + 0.3 || std.f32.abs(side) > v.half + r { continue }
             if o.body.z > v.z + 0.5 * v.half || o.body.z + 2.1 * o.scale < v.z - 0.8 { continue }
             w.souls[i].last_wave = v.id
@@ -904,6 +1049,7 @@ fn World.fly_shots(mut w: World) {
         v.x = std.f32.clamp(v.x + v.vx * TICK, 2.0, WORLD - 2.0)
         v.y = std.f32.clamp(v.y + v.vy * TICK, 2.0, WORLD - 2.0)
         v.z += v.vz * TICK
+        if (v.kind == GLOB || v.kind == WEB) && (done || v.z <= height(w.ground.top, v.x, v.y) + 0.2) { done = true; w.splat(v) }
         if v.kind == SKULL && (done || v.z <= height(w.ground.top, v.x, v.y) + 0.2) {
             done = true
             w.events.push(Event { kind: E_BOOM, a: v.owner, x: v.x, y: v.y, z: v.z, f: 8.0 })
@@ -929,7 +1075,7 @@ priv fn World.skull(mut w: World, v: Shot) {
         if id == v.owner || o.scale < 1.6 { continue }
         let dx = o.body.x - v.x
         let dy = o.body.y - v.y
-        if std.f32.sqrt(dx * dx + dy * dy) < 8.0 + girth_of(o.scale) { w.hurt(id.to_u64(), v.owner, o.max_hp() * 0.2, 0.0, 0.0, 0.0) }
+        if std.f32.sqrt(dx * dx + dy * dy) < 8.0 + girth_of(o.scale) { w.hurt(id.to_u64(), v.owner, o.max_hp() * (if is_giant(o.kind) { 0.03 } else { 0.2 }), 0.0, 0.0, 0.0) }
     }
     w.blast(v.owner, v.x, v.y, v.z, 8.0, 85.0, 13.0, v.owner.to_u64())
 }
@@ -939,8 +1085,8 @@ fn World.nailed(mut w: World, i: u64, v: Shot) {
     let s = w.souls[i]
     if !s.up() || s.guard > 0.0 { return }
     // A nail can be struck out of the air by whoever sees it coming.
-    let swung = s.act_t / swing_of(s.scale)
-    if s.act == SWING && swung > 0.2 && swung < 0.7 {
+    let swung = s.act_t / act_secs(s.act, s.scale)
+    if is_blow(s.act) && swung > 0.2 && swung < 0.7 {
         w.events.push(Event { kind: E_CLANG, a: i.to_u32(), b: v.owner, x: v.x, y: v.y, z: v.z, g: s.scale })
         return
     }
@@ -971,7 +1117,7 @@ fn World.nailed(mut w: World, i: u64, v: Shot) {
 /// Whether a demon is weak enough to touch a relic: small, and nowhere near the leader.
 pub fn World.humble(w: World, i: u64) -> bool {
     let top = if w.board[0] == NOBODY { 0.0 } else { w.souls[w.board[0].to_u64()].power }
-    w.souls[i].rank <= DEVIL && w.souls[i].power < std.f32.max(top * 0.3, 8.0)
+    !w.souls[i].beast() && w.souls[i].rank <= DEVIL && w.souls[i].power < std.f32.max(top * 0.3, 8.0)
 }
 
 priv fn World.watch_things(mut w: World) {
@@ -1007,9 +1153,9 @@ priv fn World.watch_things(mut w: World) {
                     // A maw ignores the small, and whoever laid it.
                     if id == v.owner || s.scale < 1.55 || d > 1.0 + girth_of(s.scale) || s.body.air { continue }
                     w.events.push(Event { kind: E_MAW, a: v.owner, b: id, x: v.x, y: v.y, z: s.body.z, f: s.scale })
-                    w.hurt(i, v.owner, s.max_hp() * 0.28, 0.0, 0.0, 0.0)
+                    w.hurt(i, v.owner, s.max_hp() * (if is_giant(s.kind) { 0.05 } else { 0.28 }), 0.0, 0.0, 0.0)
                     // Three more seconds than an ordinary stun.
-                    if w.souls[i].up() { w.souls[i].begin(STUN); w.souls[i].act_t = -2.4 }
+                    if w.souls[i].up() { w.unseat(i, true); w.souls[i].begin(STUN); w.souls[i].act_t = if s.kind == STEED { -4.0 } else { -2.4 } }
                     gone = true
                     break
                 }

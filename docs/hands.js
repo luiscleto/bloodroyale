@@ -1,7 +1,7 @@
 // Keys, mouse and thumbs, as six numbers: right, forward, turn, look up, buttons, zoom.
-const SWING = 1, WAVE = 2, SLAM = 4, DASH = 8, RELIC = 16, JUMP = 32
+const SWING = 1, WAVE = 2, SLAM = 4, DASH = 8, RELIC = 16, JUMP = 32, RIDE = 64
 const KEYS = { KeyW: [1, 1], ArrowUp: [1, 1], KeyS: [1, -1], ArrowDown: [1, -1], KeyD: [0, 1], ArrowRight: [0, 1], KeyA: [0, -1], ArrowLeft: [0, -1] }
-const PUSH = { KeyE: SLAM, ShiftLeft: DASH, ShiftRight: DASH, KeyQ: RELIC, Space: JUMP, KeyF: WAVE, KeyJ: SWING }
+const PUSH = { KeyE: SLAM, ShiftLeft: DASH, ShiftRight: DASH, KeyQ: RELIC, KeyR: RIDE, Space: JUMP, KeyF: WAVE, KeyJ: SWING }
 
 export function hands(canvas, thumbs, playing) {
   const down = new Set(), held = new Map()
@@ -65,7 +65,7 @@ export function hands(canvas, thumbs, playing) {
         const dead = v => Math.abs(v) < .16 ? 0 : v, on_ = i => pad.buttons[i]?.pressed
         right += dead(pad.axes[0]); on -= dead(pad.axes[1])
         turn += dead(pad.axes[2]) * dt * 3.2; look -= dead(pad.axes[3]) * dt * 2.2
-        buttons |= (on_(7) || on_(2) ? SWING : 0) | (on_(6) || on_(3) ? WAVE : 0) | (on_(0) ? JUMP : 0) | (on_(1) ? DASH : 0) | (on_(5) ? SLAM : 0) | (on_(4) ? RELIC : 0)
+        buttons |= (on_(7) || on_(2) ? SWING : 0) | (on_(6) || on_(3) ? WAVE : 0) | (on_(0) ? JUMP : 0) | (on_(1) ? DASH : 0) | (on_(5) ? SLAM : 0) | (on_(4) ? RELIC : 0) | (on_(11) || on_(12) ? RIDE : 0)
       }
       const out = [right, on, turn, look, buttons, zoom]
       turn = look = zoom = tapped = 0

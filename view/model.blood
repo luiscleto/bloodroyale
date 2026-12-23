@@ -35,14 +35,14 @@ struct Lump {
 
 struct Clay { lumps: Vec<Lump>, part: u32, from: u32 }
 
-priv fn Clay.at(mut c: Clay, part: u32, from: u32) { c.part = part; c.from = from }
+fn Clay.at(mut c: Clay, part: u32, from: u32) { c.part = part; c.from = from }
 
-priv fn Clay.lump(mut c: Clay, stuff: u32, egg: bool, x: f32, y: f32, z: f32, hx: f32, hy: f32, hz: f32) {
+fn Clay.lump(mut c: Clay, stuff: u32, egg: bool, x: f32, y: f32, z: f32, hx: f32, hy: f32, hz: f32) {
     c.lumps.push(Lump { part: c.part, from: c.from, stuff, egg, x, y, z, hx, hy, hz })
 }
 
 /// A curved spike of `n` lumps from one point towards another, bending by `(bx, by, bz)`.
-priv fn Clay.spike(mut c: Clay, stuff: u32, x: f32, y: f32, z: f32, dx: f32, dy: f32, dz: f32, bx: f32, by: f32, bz: f32, wide: f32) {
+fn Clay.spike(mut c: Clay, stuff: u32, x: f32, y: f32, z: f32, dx: f32, dy: f32, dz: f32, bx: f32, by: f32, bz: f32, wide: f32) {
     let n: u64 = 9
     for k in 0..n {
         let t = k.to_f32() / (n - 1).to_f32()
@@ -200,7 +200,7 @@ pub fn demon(cell: f32) -> Vec<f32> {
     out
 }
 
-priv fn carve(lumps: [Lump], cell: f32, mut out: Vec<f32>) {
+fn carve(lumps: [Lump], cell: f32, mut out: Vec<f32>) {
     let lo: [f32; 3] = [99.0; 3]
     let hi: [f32; 3] = [-99.0; 3]
     for l in lumps {

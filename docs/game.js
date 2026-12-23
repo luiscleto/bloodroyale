@@ -17,7 +17,7 @@ let state = 'menu', arena = null, joining = false
 const touch = hands($('#hell'), $('#thumbs'), () => state === 'play')
 
 // Rooms the module writes into, made once.
-const R = Object.fromEntries(Object.entries({ now: 11, uni: 96, land: 4 * 3000, souls: 16 * 2500, cubes: 8 * 16000, fx: 12 * 3000, cues: 4 * 24, said: 72 }).map(([k, n]) => [k, b.room(Float32Array, n)]))
+const R = Object.fromEntries(Object.entries({ now: 11, uni: 96, land: 4 * 3000, souls: 16 * 2500, cubes: 8 * 16000, fx: 12 * 3000, cues: 4 * 24, said: 100 }).map(([k, n]) => [k, b.room(Float32Array, n)]))
 R.ids = b.room(Uint32Array, 256); R.px = b.room(Uint32Array, 256 * 256); R.map = b.room(Uint32Array, 160 * 160); R.words = b.room(Uint8Array, 65536)
 
 // Arenas
@@ -42,11 +42,11 @@ function solo() {
   w.postMessage({ open: true, seed: String(seed), souls: +(ask.get('souls') ?? (phone ? 1000 : 2500)), hall: localStorage.royaleHall ?? '' })
   const awake = () => w.postMessage({ awake: !document.hidden })
   document.addEventListener('visibilitychange', awake)
-  return { kind: 'solo', say: m => w.postMessage({ say: m }), leave: () => w.postMessage({ watch: true }), close() { w.terminate(); document.removeEventListener('visibilitychange', awake) }, bless: p => w.postMessage({ bless: p }) }
+  return { kind: 'solo', say: m => w.postMessage({ say: m }), leave: () => w.postMessage({ watch: true }), close() { w.terminate(); document.removeEventListener('visibilitychange', awake) }, bless: p => w.postMessage({ bless: p }), summon: (kind, kneel) => w.postMessage({ summon: kind, kneel }) }
 }
 
 // As VERSION in hell/wire.blood.
-const SPEAKS = 2
+const SPEAKS = 3
 function far(where, name) {
   const s = new WebSocket(address(where))
   s.binaryType = 'arraybuffer'
@@ -87,7 +87,7 @@ function descend(where) {
 // --------
 const stats = { arena: 0, frame: 16, view: 0 }
 let quality = +(ask.get('quality') ?? localStorage.royaleQuality ?? (phone ? .45 : 1)), sure = 0, last = performance.now(), owed = 0, tilesDue = true, words = '', heads = [], beat = 0
-const fixed = ask.has('quality'), said = new Float32Array(72)
+const fixed = ask.has('quality'), said = new Float32Array(100)
 
 function frame(t) {
   requestAnimationFrame(frame)
@@ -114,7 +114,7 @@ function frame(t) {
       if (n) arena.say(R.words.now.slice(0, n))
     }
   } else owed = TICK
-  b.x.view_frame(view, R.now.at, 11, R.uni.at, 96, R.land.at, R.land.n, R.souls.at, R.souls.n, R.cubes.at, R.cubes.n, R.fx.at, R.fx.n, R.cues.at, R.cues.n, R.said.at, 72)
+  b.x.view_frame(view, R.now.at, 11, R.uni.at, 96, R.land.at, R.land.n, R.souls.at, R.souls.n, R.cubes.at, R.cubes.n, R.fx.at, R.fx.n, R.cues.at, R.cues.n, R.said.at, 100)
   said.set(R.said.now)
   if (!said[24]) return
   document.body.classList.add('ready')
@@ -123,7 +123,8 @@ function frame(t) {
     if (n) paint.tiles(R.ids.now, new Uint8Array(b.x.memory.buffer, R.px.at, 65536 * 4), n)
     if (n < 256) { tilesDue = false; break }
   }
-  const counts = [...said.slice(40, 68)], souls = counts.reduce((a, c) => a + c)
+  const counts = [...said.slice(40, 96)], souls = counts.reduce((a, c) => a + c)
+  paint.ready(counts)
   paint.draw({
     u: R.uni.now, landData: R.land.now.subarray(0, (said[5] + said[6]) * 4), seen: said[5], shaded: said[6], soulData: R.souls.now.subarray(0, souls * 16), counts,
     cubeData: R.cubes.now.subarray(0, said[4] * 8), cubeCount: said[4], fxData: R.fx.now.subarray(0, said[7] * 12), fxCount: said[7]
@@ -136,13 +137,14 @@ function frame(t) {
 
 // Words
 // -----
-const el = Object.fromEntries(['rank', 'blood', 'next', 'title', 'sub', 'relic', 'crowd'].map(k => [k, $(`#${k}`)]))
+const el = Object.fromEntries(['rank', 'blood', 'next', 'title', 'sub', 'relic', 'crowd', 'foe'].map(k => [k, $(`#${k}`)]))
 const put = (e, s) => { if (e.textContent !== s) e.textContent = s }
 const glass = $('#map').getContext('2d'), mapped = glass.createImageData(160, 160)
 let drawn = 0
 function hud(t) {
   const style = document.documentElement.style
   style.setProperty('--hp', said[8]); style.setProperty('--full', said[9]); style.setProperty('--rite', said[16])
+  style.setProperty('--foe', Math.max(said[31], 0)); style.setProperty('--steed', said[32])
   $('#wave').style.setProperty('--wait', said[10]); $('#slam').style.setProperty('--wait', said[11]); $('#dash').style.setProperty('--wait', said[12])
   const h = t / 1000, slow = said[8] < .35 && said[15] === 2
   if (slow && h - beat > .85) { beat = h; sound.play(10, .35, 0, 1.6) }
@@ -150,7 +152,8 @@ function hud(t) {
   for (const e of heads) { const at = e.at; e.style.transform = `translate(${at[0] * innerWidth}px,${at[1] * innerHeight}px)` }
   if (t - drawn < 90) return
   drawn = t
-  document.body.dataset.rank = said[13]; document.body.dataset.life = said[15]; document.body.dataset.relic = said[14]
+  document.body.dataset.rank = said[13]; document.body.dataset.life = said[15]; document.body.dataset.relic = said[14]; document.body.dataset.ride = said[30]
+  document.body.classList.toggle('hunted', said[31] >= 0)
   document.body.classList.toggle('praying', said[16] > 0)
   if (joining && said[15] === 2) joining = false
   const now = text(R.words.now.slice(0, b.x.view_words(view, R.words.at, R.words.n)))
@@ -170,7 +173,7 @@ function hud(t) {
   names()
   b.x.view_map(view, 160, R.map.at, 25600)
   new Uint32Array(mapped.data.buffer).set(R.map.now); glass.putImageData(mapped, 0, 0)
-  if (ask.has('stats')) put($('#stats'), `${(1000 / stats.frame).toFixed(0)} fps, page ${stats.view.toFixed(1)} ms, arena ${stats.arena.toFixed(1)} ms, quality ${quality.toFixed(2)}, demons ${[0, 7, 14, 21].map(k => said.slice(40 + k, 47 + k).reduce((a, c) => a + c)).join('/')}, bits ${said[4]}, ground ${said[5]}+${said[6]}`)
+  if (ask.has('stats')) put($('#stats'), `${(1000 / stats.frame).toFixed(0)} fps, page ${stats.view.toFixed(1)} ms, arena ${stats.arena.toFixed(1)} ms, quality ${quality.toFixed(2)}, demons ${[0, 7, 14, 21].map(k => said.slice(40 + k, 47 + k).reduce((a, c) => a + c)).join('/')}, beasts ${said.slice(68, 96).reduce((a, c) => a + c)}, bits ${said[4]}, ground ${said[5]}+${said[6]}`)
 }
 function fill(at, rows, make) { at.replaceChildren(...rows.map(make)) }
 function names() {

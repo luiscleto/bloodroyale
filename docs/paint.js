@@ -68,6 +68,14 @@ export function painter(canvas, b) {
     r.free()
     return { buf, ends }
   })
+  // A beast is cut the first time one is seen: seven kinds of four cuts, after the demon's own four.
+  const beasts = []
+  const beast = i => beasts[i] ??= (() => {
+    const r = b.room(Float32Array, 1 << 21), n = b.x.view_model(4 + i, r.at, r.n), buf = gl.createBuffer()
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, r.now.subarray(0, n), gl.STATIC_DRAW)
+    r.free()
+    return { buf, end: n / 4 }
+  })()
   const none = gl.createVertexArray()
 
   let W = 0, H = 0, S = 0, frame = null
@@ -98,12 +106,13 @@ export function painter(canvas, b) {
     gl.bindVertexArray(souls.vao)
     let first = 0
     counts.forEach((n, k) => {
-      const i = Math.floor(k / 7)
+      const wild = k >= 28, i = wild ? k % 4 : Math.floor(k / 7)
       // The shadow of a far demon is a pixel; it does without.
       if (n && !(shadow && i > 2)) {
-        gl.bindBuffer(gl.ARRAY_BUFFER, cuts[i].buf); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(0, 0)
+        const m = wild ? beasts[k - 28] : cuts[i]
+        gl.bindBuffer(gl.ARRAY_BUFFER, m.buf); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(0, 0)
         souls.aim(first); gl.uniform1f(p.at.cell, CELLS[i])
-        gl.drawArraysInstanced(gl.TRIANGLES, 0, cuts[i].ends[k % 7], n)
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, wild ? m.end : m.ends[k % 7], n)
       }
       first += n
     })
@@ -111,6 +120,8 @@ export function painter(canvas, b) {
 
   return {
     gl, size, cuts,
+    // Before the lists of a frame are taken: cutting may move the module's memory from under them.
+    ready(counts) { gl.bindVertexArray(none); counts.forEach((n, k) => { if (n && k >= 28) beast(k - 28) }) },
     tiles(ids, px, n) {
       bind(0, ground)
       for (let k = 0; k < n; k++) gl.texSubImage2D(gl.TEXTURE_2D, 0, ids[k] % 64 * 16, (ids[k] >> 6) * 16, 16, 16, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, px, k * 1024)
