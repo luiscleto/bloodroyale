@@ -234,6 +234,8 @@ pub struct Soul {
     /// Buttons a player holds now, and the last packet heard.
     pub held: u8 = 0
     pub seq: u16 = 0
+    /// Ticks since then, or 255 before the first.
+    pub unheard: u8 = 255
     pub power: f32 = 0.0
     /// Never falls while it lives.
     pub rank: u8 = BEAST

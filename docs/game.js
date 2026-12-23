@@ -61,7 +61,8 @@ const SOON = /^Wait three/
 function far(where, first, retry) {
   const s = new WebSocket(address(where))
   s.binaryType = 'arraybuffer'
-  let open = false, closed = false
+  let open = false, closed = false, missed = 0
+  const seen = new DataView(new ArrayBuffer(5)); seen.setUint8(0, 10)
   asked = performance.now()
   s.onopen = () => { open = true; for (const m of first) s.send(m) }
   s.onmessage = e => {
@@ -69,9 +70,17 @@ function far(where, first, retry) {
     const b = new Uint8Array(e.data)
     if (b[0] === 1 && b[4] !== SPEAKS) { closed = true; s.close(); fail(`That arena runs another version of the game. Try its own page: ${where}`); return home() }
     hear(e.data)
+    // Says how far it got, so that a server sends a thin line less, and not later.
+    const v = new DataView(e.data)
+    for (let o = 0; o + 8 <= b.length; o += 4 + (b[o + 1] | b[o + 2] << 8 | b[o + 3] << 16)) if (b[o] === 2) { seen.setUint32(1, v.getUint32(o + 4, true), true); if (s.bufferedAmount < 256) s.send(seen); break }
   }
   s.onclose = e => { if (!closed && (e.code === LOCKED || SOON.test(e.reason))) { closed = true; home(); retry(e.reason) } else if (!closed) { fail(e.reason || (open ? 'The arena is gone.' : `Nobody answers at ${where}.`)); home() } }
-  return { kind: 'far', say: m => { if (s.readyState === 1 && s.bufferedAmount < 4096) s.send(m) }, leave() { closed = true; s.close(); home() }, close() { closed = true; s.close() } }
+  return { kind: 'far', say: m => {
+    if (s.readyState !== 1) return
+    // A stuck line gets the newest want, and every button that was pushed, but not all the wants in between.
+    if (m[0] === 2) { if (s.bufferedAmount > 256) { missed |= m[8]; return } m[8] |= missed; missed = 0 }
+    if (s.bufferedAmount < 4096) s.send(m)
+  }, leave() { closed = true; s.close(); home() }, close() { closed = true; s.close() } }
 }
 // 0 and 1 look through other eyes, 2 rises from the dead.
 const word = what => { const r = b.room(Uint8Array, 8), m = r.now.slice(0, b.x.view_say(what, r.at, r.n)); r.free(); return m }
@@ -160,9 +169,11 @@ function password_(why) {
 // -----
 // Where rooms are listed: the page's own server, or the one it was told of.
 const hash = new URLSearchParams(location.hash.slice(1))
-let here = null
-const given = ask.get('home') ?? document.querySelector('meta[name=royale-home]').content
-const meets = () => given || (here?.rooms ? location.host : '')
+// Undefined until the page knows whether a server handed it out.
+let here
+// A server's own page uses that server. The name in the page is for one that comes from elsewhere.
+const given = ask.get('home'), usual = document.querySelector('meta[name=royale-home]').content
+const meets = () => given ?? (here?.rooms ? location.host : usual)
 const site = a => address(a).replace(/^ws/, 'http').replace(/\/arena$/, '')
 
 // What somebody typed or was sent: a link, a room's code, or an address.
@@ -177,11 +188,13 @@ function place(s) {
 
 const ask1 = (url, ms = 4000) => fetch(url, { signal: AbortSignal.timeout(ms), credentials: 'omit' }).then(r => r.ok ? r.json() : null).catch(() => null)
 async function list() {
+  if (here === undefined && !given) return
   const at = meets()
   $('#host').hidden = !at
   if (!at || document.hidden || state !== 'menu') return
   const [mine, all] = await Promise.all([ask1(`${site(at)}/arena.json`), ask1(`${site(at)}/rooms.json`)])
   const far = await Promise.all((all?.arenas ?? []).slice(0, 30).filter(a => a !== at).map(async a => [a, await ask1(`${site(a)}/arena.json`)]))
+  if (at !== meets()) return
   const rows = [[at, mine], ...far].filter(([, a]) => a && a.most).map(([where, a]) => ({ ...a, where, kind: 'server' })).concat((all?.rooms ?? []).map(r => ({ ...r, where: r.code, kind: 'room' })))
   fill($('#rooms'), rows, r => {
     const li = document.createElement('li'), go = document.createElement('button'), look = document.createElement('button'), what = document.createElement('span'), name = document.createElement('b')
@@ -424,5 +437,5 @@ const link = location.hash
 home()
 if (wanted || invited) history.replaceState(null, '', link)
 requestAnimationFrame(frame)
-ask1('arena.json').then(a => { if (a?.most) { here = a; if (!wanted && !invited) $('#where').value = location.host } list() })
+ask1('arena.json').then(a => { here = a?.most ? a : null; if (here) { if (!wanted && !invited) $('#where').value = location.host } list() })
 globalThis.royale = { stats, said, get arena() { return arena }, get state() { return state }, b, get view() { return view }, R, paint }

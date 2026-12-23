@@ -367,3 +367,44 @@ test "servers are listed while they say they are there, and never as an address 
     assert query_of("/announce?x=1&at=hell.example.com%3A8443", "at") == .Some("hell.example.com:8443")
     assert query_of("/announce", "at") is .None
 }
+
+test "a thin line is told less, a good one everything, and an old page is left alone" {
+    // An old page never says what it saw.
+    let old = Pace {}
+    for t in 1..500u32 { assert old.may(); old.tell(t * 2) }
+    // A good line, six ticks there and back.
+    let good = Pace {}
+    let now: u32 = 100
+    while now < 1000 {
+        assert good.may()
+        good.tell(now)
+        good.see(now - 6, now)
+        now += 2
+    }
+    assert good.budget == royale.hell.BUDGET
+    // A thin one: each frame takes as long as its bytes do at 1000 a tick. It never falls far behind.
+    let thin = Pace {}
+    let sent: Vec<(u32, f32)> = []
+    let free: f32 = 0.0
+    let worst: u32 = 0
+    let first: u64 = 0
+    for t in 100..4000u32 {
+        while first < sent.len() && sent[first].1 <= t.to_f32() {
+            thin.see(sent[first].0, t)
+            if t > 1000 { worst = std.num.max(worst, t - sent[first].0) }
+            first += 1
+        }
+        if t % 2 == 0 && thin.may() {
+            thin.tell(t)
+            free = std.f32.max(free, t.to_f32()) + thin.budget.to_f32() / 1000.0
+            sent.push((t, free + 6.0))
+        }
+    }
+    assert worst < 24
+    assert thin.budget < 3000 && sent.len() > 1000
+    // Words that can't be true change nothing.
+    let liar = Pace {}
+    liar.tell(50)
+    liar.see(4000000000, 60)
+    assert liar.may() && liar.budget == royale.hell.BUDGET
+}

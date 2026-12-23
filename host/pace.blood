@@ -1,0 +1,42 @@
+/// How much a player's line carries, from how late they say they saw what they were sent. A thin line takes in
+/// whatever it is given and hands it over seconds later: better less, and now.
+namespace royale.host
+
+/// Ticks a player may be behind their line's own delay before they are told nothing more.
+const SLACK: u32 = 8
+const LEAST_PACE: u64 = 1000
+
+@derive(Copy)
+pub struct Pace {
+    /// Whether this player's page says what it has seen. Older ones don't, and are told everything.
+    speaks: bool = false
+    /// The last tick told, and the last one seen.
+    told: u32 = 0
+    seen: u32 = 0
+    /// The line's own delay there and back, in ticks: the least there was.
+    least: u32 = 0
+    eased: u32 = 0
+    drifted: u32 = 0
+    /// Bytes a frame may take.
+    pub budget: u64 = royale.hell.BUDGET
+}
+
+pub fn Pace.may(p: Pace) -> bool { !p.speaks || p.told.saturating_sub(p.seen) <= p.least + SLACK }
+
+pub fn Pace.tell(mut p: Pace, tick: u32) { p.told = tick }
+
+/// A player has just seen what was told at `tick`.
+pub fn Pace.see(mut p: Pace, tick: u32, now: u32) {
+    if tick > p.told || tick < p.seen || tick > now { return }
+    let late = now - tick
+    if !p.speaks { p.speaks = true; p.least = late; p.drifted = now }
+    p.seen = tick
+    p.least = std.num.min(p.least, late)
+    let queue = late - p.least
+    // Another road may be longer for good.
+    if now.saturating_sub(p.drifted) >= 300 { p.drifted = now; if queue > 0 { p.least += 1 } }
+    if queue > 4 {
+        // Once for each time around, or it falls to nothing before the first cut shows.
+        if now.saturating_sub(p.eased) > late { p.budget = std.num.max(p.budget * 3 / 4, LEAST_PACE); p.eased = now }
+    } else if queue <= 2 { p.budget = std.num.min(p.budget + 30, royale.hell.BUDGET) }
+}

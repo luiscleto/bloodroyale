@@ -548,3 +548,21 @@ test "everybody whose turn it is gets told, wherever they are, and nobody else" 
     }
     assert near > 1000 && far > 1000
 }
+
+test "whoever goes silent stops, and carries on when heard again" {
+    let w = World.new(3, 60)
+    for _ in 0..30u64 { w.step() }
+    let id = w.join("Ann") ?? 0
+    let i = id.to_u64()
+    for _ in 0..200u64 { if w.souls[i].life == Life.Alive { break }; w.call(id); w.step() }
+    assert w.souls[i].life == Life.Alive
+    let run: [u8; 9] = [P_WANT, 1, 0, 255, 128, 0, 0, 40, 1]
+    w.hear(id, run)
+    for _ in 0..10u64 { w.step() }
+    assert w.souls[i].held == 1 && w.souls[i].want.mx > 0.5
+    for _ in 0..12u64 { w.step() }
+    assert w.souls[i].held == 0 && w.souls[i].want.mx == 0.0 && w.souls[i].want.buttons == 0
+    w.hear(id, run)
+    w.step()
+    assert w.souls[i].held == 1 && w.souls[i].want.mx > 0.5
+}

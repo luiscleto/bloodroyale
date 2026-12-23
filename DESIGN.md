@@ -64,6 +64,13 @@ the same frames as the arena's: `M_CHAT` and `M_ROOM`.
 - **Owner:** in a room, whoever hosts it. On a server, whoever says the key.
 - **Big company** (more than 32) isn't told of comings and goings, and only the owner gets the list of names.
 
+## Thin lines
+
+A phone's line that is a little too thin takes in all it is given and hands it over seconds later. So a page says the last tick
+it has seen (`P_SEEN`), and `host/pace.blood` keeps a player from falling more than a quarter of a second behind their line's own
+delay: smaller frames first, which means fewer far demons, then fewer frames. A page that never says it is told everything.
+Whoever isn't heard for half a second lets go of all buttons.
+
 ## Rooms
 
 A server is also a meeting place (`host/rooms.blood`, `docs/rooms.js`). Lines of text go over `/rooms`:

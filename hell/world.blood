@@ -481,7 +481,11 @@ priv fn World.live(mut w: World, i: u64) {
     }
     if w.souls[i].rider != NOBODY { w.carry(i); return }
     if w.souls[i].beast() { w.live_beast(i); return }
-    if !w.souls[i].player { w.think(i) }
+    if !w.souls[i].player { w.think(i) } else if w.souls[i].unheard < 15 { w.souls[i].unheard += 1 } else if w.souls[i].unheard == 15 {
+        // Half a second without a word: the line is down. Nobody runs and swings on for as long as that lasts.
+        w.souls[i].want = Want { yaw: w.souls[i].want.yaw, far: w.souls[i].want.far }
+        w.souls[i].held = 0
+    }
     w.cool(i)
     w.act(i)
     if w.souls[i].mount != NOBODY { w.gallop(i) }

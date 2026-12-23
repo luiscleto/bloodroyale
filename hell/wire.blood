@@ -39,6 +39,8 @@ pub const P_SAY: u8 = 7
 pub const P_THROW: u8 = 8
 /// Proves to be the owner.
 pub const P_OWN: u8 = 9
+/// The last tick a page has seen, so that a server can tell how thin its line is.
+pub const P_SEEN: u8 = 10
 
 /// Bytes a frame should stay under for a player with a good line, and the least worth sending.
 pub const BUDGET: u64 = 3600
@@ -751,4 +753,5 @@ pub fn World.hear(mut w: World, id: u32, packet: [u8]) {
     want.buttons = want.buttons | w.souls[i].want.buttons
     w.souls[i].want = want
     w.souls[i].seq = u16_at(packet, 1)
+    w.souls[i].unheard = 0
 }
