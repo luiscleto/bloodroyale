@@ -225,6 +225,7 @@ pub fn content_type_of(path: str) -> str {
     else if std.text.eq_ignore_ascii_case(ext, "png") { "image/png" }
     else if std.text.eq_ignore_ascii_case(ext, "svg") { "image/svg+xml" }
     else if std.text.eq_ignore_ascii_case(ext, "mp4") { "video/mp4" }
+    else if std.text.eq_ignore_ascii_case(ext, "mp3") { "audio/mpeg" }
     else if std.text.eq_ignore_ascii_case(ext, "woff2") { "font/woff2" }
     else if std.text.eq_ignore_ascii_case(ext, "json") { "application/json; charset=utf-8" }
     else if std.text.eq_ignore_ascii_case(ext, "css") { "text/css; charset=utf-8" }

@@ -52,6 +52,7 @@ button.main:hover { background: #ff3b2c }
 button:disabled { opacity: .4; cursor: default }
 .links { display: flex; gap: 6px 22px; flex-wrap: wrap; margin-top: 18px; margin-bottom: auto; color: var(--dim) }
 .links button, .links a { background: none; border: 0; padding: 6px 0; color: inherit; text-decoration: underline; text-underline-offset: 4px }
+.tune { display: inline-flex; align-items: center; gap: 10px; color: var(--dim) } .tune input { flex: none; width: 110px; padding: 0; accent-color: var(--red); touch-action: pan-y } #paused .tune { padding: 0 8px }
 .links button:hover, .links a:hover { color: var(--bone) }
 #paused { background: #0b0203b8; align-items: center; justify-content: center; text-align: center }
 #paused h2 { font-size: clamp(48px, 9vw, 110px); color: var(--red); margin-bottom: 18px }
@@ -218,11 +219,11 @@ dialog p { margin: 10px 0 16px; color: var(--dim) }
   <form id="enter"><input id="where" placeholder="a room's link, or hell.example.com" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="Room or arena"><button>join</button><button value="watch">watch it</button><button type="button" id="host" hidden>open a room</button></form>
   <div id="here" role="status"></div>
   <ul id="rooms" aria-label="Open arenas"></ul>
-  <div class="links"><button class="hall">hall of gods</button><button class="mute"></button></div>
+  <div class="links"><button class="hall">hall of gods</button><button class="mute"></button><label class="tune">music <input type="range" min="0" max="1" step=".05"></label></div>
 </main>
 <section id="paused">
   <h2>Hell goes on</h2>
-  <div class="row"><button id="back" class="main">Go back in</button><button class="who"></button><button class="hall">hall of gods</button><button class="mute"></button><button id="leave">leave</button></div>
+  <div class="row"><button id="back" class="main">Go back in</button><button class="who"></button><button class="hall">hall of gods</button><button class="mute"></button><label class="tune">music <input type="range" min="0" max="1" step=".05"></label><button id="leave">leave</button></div>
   <div id="people"><p id="crewname"></p><ul id="crew"></ul></div>
   <div id="invite" hidden><p>Invite people with this link:</p><div class="copyrow"><input id="link2" readonly aria-label="Link to this room"><button class="copy">copy</button></div></div>
   <dl class="keys"><dt>WASD</dt><dd>run</dd><dt>click</dt><dd><span id="armed">axe</span>: hold for three blows, the last is the worst; in the air, spin</dd><dt>right click, F</dt><dd>blood wave, from Devil</dd><dt>E</dt><dd>leap and slam, from Tyrant</dd><dt>R</dt><dd>ride a steed that kneels, or get off</dd><dt>Shift</dt><dd>dash, or charge on a steed</dd><dt>Space</dt><dd>jump</dd><dt>Q</dt><dd>use a relic</dd><dt>dead</dt><dd>space to rise again, click to watch somebody else</dd><dt>Enter, T</dt><dd>talk, when others are here</dd><dt>wheel</dt><dd>nearer, farther</dd></dl>

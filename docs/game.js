@@ -390,6 +390,16 @@ function write(e, s) {
 }
 const glass = $('#map').getContext('2d'), mapped = glass.createImageData(160, 160)
 let drawn = 0
+// What the music should be. A frenzy goes on for a while once it begins, and after a long one there is a rest from it.
+let until = 0, onset = 0, rest = 0
+function mood(h) {
+  if (state === 'menu') return 'menu'
+  if (said[16] > 0) return 'altar'
+  if (h > until) onset = h
+  if (h - onset > 38) { until = 0; rest = h + 25 }
+  if (said[15] === 2 && h > rest && (said[33] >= 5 || said[8] < .3)) until = h + 7
+  return h < until ? 'frenzy' : 'battle'
+}
 function hud(t) {
   const style = document.documentElement.style
   style.setProperty('--hp', said[8]); style.setProperty('--full', said[9]); style.setProperty('--rite', said[16])
@@ -398,7 +408,8 @@ function hud(t) {
   $('#wave').style.setProperty('--wait', said[10]); $('#slam').style.setProperty('--wait', said[11]); $('#dash').style.setProperty('--wait', said[12])
   const h = t / 1000, slow = said[8] < .35 && said[15] === 2
   if (slow && h - beat > .85) { beat = h; sound.play(10, .35, 0, 1.6) }
-  sound.levels({ drone: .55, drums: state === 'play' ? .25 + .3 * said[21] : .22, frenzy: state === 'play' ? Math.max(0, said[21] - .35) * .9 : 0, rite: said[16] > 0 ? .75 : 0, tide: said[26] * .5 })
+  const heard = sound.mood(mood(h))
+  sound.levels({ drone: heard ? .2 : .55, drums: heard ? 0 : state === 'play' ? .25 + .3 * said[21] : .22, frenzy: !heard && state === 'play' ? Math.max(0, said[21] - .35) * .9 : 0, rite: said[16] > 0 ? heard ? .25 : .75 : 0, tide: said[26] * .5 })
   for (const e of heads) { const at = e.at; e.style.transform = `translate(${at[0] * innerWidth}px,${at[1] * innerHeight}px)` }
   if (t - drawn < 90) return
   drawn = t
@@ -473,6 +484,7 @@ $('#enter').onsubmit = e => { e.preventDefault(); const a = $('#where').value.tr
 document.querySelectorAll('.hall').forEach(e => { e.onclick = hall })
 $('#back').onclick = () => { go('play'); if (!phone) $('#hell').requestPointerLock?.()?.catch?.(() => {}) }
 $('#leave').onclick = () => { arena.leave(); go('menu'); list() }
+document.querySelectorAll('.tune input').forEach(e => { e.value = sound.much; e.oninput = () => { sound.much = +e.value; document.querySelectorAll('.tune input').forEach(o => { o.value = e.value }) } })
 const mute = () => document.querySelectorAll('.mute').forEach(e => { e.textContent = sound.on ? 'sound on' : 'sound off' })
 document.querySelectorAll('.mute').forEach(e => { e.onclick = () => { sound.start(); sound.toggle(); mute() } }); mute()
 $('#pause').onclick = () => go('pause')
@@ -500,7 +512,7 @@ const back = JSON.parse(sessionStorage.royaleBack ?? 'null')
 delete sessionStorage.royaleBack
 if (back && back.by > Date.now()) {
   descend(back.at, back.watch, back.password)
-  // A browser keeps a new page silent until it is touched.
-  for (const k of ['pointerdown', 'keydown']) addEventListener(k, () => sound.start(), { once: true })
 }
+// A browser keeps a page silent until it is touched.
+for (const k of ['pointerup', 'keydown']) addEventListener(k, () => sound.start(), { once: true })
 globalThis.royale = { stats, said, get arena() { return arena }, get state() { return state }, b, get view() { return view }, R, paint }

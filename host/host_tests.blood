@@ -184,6 +184,7 @@ test "content types cover all required extensions" {
     assert content_type_of("docs/icon.png") == "image/png"
     assert content_type_of("docs/logo.svg") == "image/svg+xml"
     assert content_type_of("docs/clip.mp4") == "video/mp4"
+    assert content_type_of("docs/music/battle.mp3") == "audio/mpeg"
     assert content_type_of("docs/font.woff2") == "font/woff2"
     assert content_type_of("docs/arena.json") == "application/json; charset=utf-8"
     assert content_type_of("docs/ICON.PNG") == "image/png"

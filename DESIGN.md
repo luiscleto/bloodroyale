@@ -50,6 +50,7 @@ VORR, the Thirst, is our own god. No Warhammer names, symbols or quotes.
 | `host/` | natively | HTTP, WebSockets, threads, the Hall on disk |
 | `view/` | browser, main thread | reads the wire, predicts, builds geometry and draw calls |
 | `din/` | browser | the synthesiser |
+| `docs/music.js` | browser | the score: four loops, all in E minor at 150 beats a minute, started on one clock so that bars fall together |
 | `docs/` | browser | HTML and a little JavaScript: WebGL2, sockets, input, audio |
 
 Solo play runs `hell` in a worker of the same page. It speaks the same bytes as a server, so there is one

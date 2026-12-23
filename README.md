@@ -144,9 +144,9 @@ A home line with 50 Mbit/s of upload carries about 100 players. The players were
 | `host/` | the server: HTTP, WebSockets, 30 ticks a second, and the list of rooms |
 | `solo/` | the arena as WebAssembly, in a worker: for one player, or for a room |
 | `view/` | what you see: decoding, prediction, particles, the voxel models of demons and beasts, camera and shaders |
-| `din/` | every sound, synthesised when the page loads |
+| `din/` | every sound but the music, synthesised when the page loads |
 | `docs/` | the page: a few hundred lines of JavaScript that hand Blood's numbers to WebGL, Web Audio and the network |
 | `tools/wire/`, `tools/bytes.mjs` | measure what players are sent |
 | `tools/years/` | runs an arena for hours in seconds, to balance it |
 
-No models, textures or recordings: everything is made by the code. `./check.sh` runs the tests.
+No models and no textures: everything you see, and every sound but the music, is made by the code. The four pieces of music in `docs/music/` were made with Google's Lyria 4, then cut into loops that `docs/music.js` moves between. `./check.sh` runs the tests.
