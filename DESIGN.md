@@ -7,7 +7,7 @@ VORR, the Thirst, is our own god. No Warhammer names, symbols or quotes.
 
 ## Laws of the arena
 
-1. **Blood is power.** It buys size, health, reach, rank and attacks: axe, blood wave, leap slam,
+1. **Blood is power.** It buys size, health, reach, rank and attacks: the weapon's, blood wave, leap slam,
    aura, beacon. Growth is gradual, but crossing a rank is a violent moult, kept until death:
    Beast, Monster (6 blood), Devil (25), Tyrant (80), Horror (250), Titan (900), God.
 2. **Killers share.** A victim's blood is split by damage dealt. Part of it is lost: 22% for the weak, up
@@ -31,11 +31,15 @@ VORR, the Thirst, is our own god. No Warhammer names, symbols or quotes.
 8. **A steed is taken, not given.** Below 40% health it kneels, and the blow that breaks it never kills it. The
    rider moves; the steed is carried along at the rider's size. Both take 55% of a blow. Kill the steed and the
    rider falls, stunned.
-9. **The new are left alone.** A player below Devil is overlooked by every mind it hasn't struck, takes 55 to 75%
-   of a blow, and is born where prey is near and the strong are far. Behemoths don't climb out beside one. Over
+9. **The new are left alone.** A player below Devil is overlooked by every mind it hasn't struck, and below Horror by
+   those two ranks above. At most two minds or so go for one player below Horror. A player takes 30% of a blow as a
+   Beast and 70% as a Titan, heals after 2.5 quiet seconds, rises with a fifth of the blood lost (24 at most), and is born where prey is near and the strong are far. Behemoths don't climb out beside one. Over
    half of all souls are husks and grubs, which demons hardly bother with.
 10. **The dead choose.** A player stays dead until they ask to rise. Until then they see through whoever drank
    them, or whoever they pick. The living only ever see for themselves, so nobody can scout.
+
+11. **A weapon is a table.** `hell/arms.blood` says how long, hard, wide and far each blow of each weapon is. The arena,
+   the minds and the page's prediction all read it. A bow's arrows keep to the ground, so nobody aims up or down.
 
 ## Parts
 
@@ -70,6 +74,25 @@ A phone's line that is a little too thin takes in all it is given and hands it o
 it has seen (`P_SEEN`), and `host/pace.blood` keeps a player from falling more than a quarter of a second behind their line's own
 delay: smaller frames first, which means fewer far demons, then fewer frames, but never none until the line is dead. A page that never says it is told everything.
 Whoever isn't heard for half a second lets go of all buttons.
+
+## Blows that land
+
+What a player sees is a round trip old. So a page turns and steps each blow towards whoever is in front (`View.help`); a player's
+blow bites from 40 to 66% of the way through instead of at one instant; and it counts where its victim stood in the last ticks,
+as far back as that page sees but never more than seven ticks (`World.recall`). A page tells its own blows from the arena's by
+which of its packets the arena has heard, never by time. With 0.2 s of round trip, 86 of 100 blows at somebody right in front
+land; before all this, 49 did. `landing` in `view/view_tests.blood` measures it.
+
+## Who is who
+
+A guise is 16 bits: weapon, skin, glow, horns, mask. A demon's follows from its number and the seed, so only players' are sent
+(`M_GUISES`, `P_GUISE`). An arena that never sends any is an older one, and there everybody has an axe. The model holds every
+weapon once; demons with the same one are drawn together, so nobody pays for five they don't carry.
+
+## An empty arena
+
+With nobody in, not even to watch, a server stops the world at once. After 20 seconds it starts a new one, runs that for 50
+seconds of its time so that there is a war to come to, and rests until somebody comes. The Hall of Gods stays.
 
 ## Making way
 
@@ -123,8 +146,8 @@ remembers what it still owes them.
 A viewer has an `id`, the soul it plays, and an `eye`, the soul it sees through. Without a choice of its own it sees through a human before any demon. `World.tell` centres everything on
 the eye. Every soul is written down once a tick for all viewers, in `World.lines`.
 
-`years SOULS MINUTES novice` plays beginners who only know the axe. At 2,500 souls their lives last about 25
-seconds, and four in five reach Monster.
+`years SOULS MINUTES novice careful|reckless|thumbs|helped [WEAPON]` plays beginners. At 4,000 souls a clumsy one with a phone's
+help lives about a minute, and one in two becomes a Tyrant.
 
 Drawing: ground is drawn nearest first so that what it hides is never shaded, small pieces of it are skipped by
 how high they really are, noise comes from a 64-cube texture instead of sums, and shadows use the next coarser

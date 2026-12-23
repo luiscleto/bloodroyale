@@ -1,4 +1,5 @@
 // Ties it together: an arena (a worker of this page, or a server) talks to view/, and view/ says what to draw.
+import { dresser } from './dress.js'
 import { wake, text } from './blood.js'
 import { painter } from './paint.js'
 import { hands } from './hands.js'
@@ -18,7 +19,7 @@ let state = 'menu', arena = null
 const touch = hands($('#hell'), $('#thumbs'), () => state === 'play')
 
 // Rooms the module writes into, made once.
-const R = Object.fromEntries(Object.entries({ now: 12, uni: 96, land: 4 * 3000, souls: 16 * 2500, cubes: 8 * 16000, fx: 12 * 3000, cues: 4 * 24, said: 104 }).map(([k, n]) => [k, b.room(Float32Array, n)]))
+const R = Object.fromEntries(Object.entries({ now: 12, uni: 96, land: 4 * 3000, souls: 16 * 2500, cubes: 8 * 16000, fx: 12 * 3000, cues: 4 * 24, said: 272 }).map(([k, n]) => [k, b.room(Float32Array, n)]))
 R.ids = b.room(Uint32Array, 256); R.px = b.room(Uint32Array, 256 * 256); R.map = b.room(Uint32Array, 160 * 160); R.words = b.room(Uint8Array, 65536)
 
 // Arenas
@@ -56,13 +57,17 @@ function solo(room) {
 // As VERSION in hell/wire.blood.
 const SPEAKS = 5
 let asked = -1e9
+// Which moment of the arena a frame shows, as a packet that says so. It lets the arena judge a blow by what was on screen.
+function seen(data) {
+  const v = new DataView(data)
+  for (let o = 0; o + 8 <= v.byteLength; o += 4 + (v.getUint32(o, true) >>> 8)) if (v.getUint8(o) === 2) { const m = new Uint8Array(5); m[0] = 10; m.set(new Uint8Array(data, o + 4, 4), 1); return m }
+}
 // Somebody else at this address was quicker. That passes by itself.
 const SOON = /^Wait three/
 function far(where, first, retry, again) {
   const s = new WebSocket(address(where))
   s.binaryType = 'arraybuffer'
   let open = false, closed = false, missed = 0
-  const seen = new DataView(new ArrayBuffer(5)); seen.setUint8(0, 10)
   asked = performance.now()
   s.onopen = () => { open = true; for (const m of first) s.send(m) }
   s.onmessage = e => {
@@ -71,8 +76,8 @@ function far(where, first, retry, again) {
     if (b[0] === 1 && b[4] !== SPEAKS) { closed = true; s.close(); fail(`That arena runs another version of the game. Try its own page: ${where}`); return home() }
     hear(e.data)
     // Says how far it got, so that a server sends a thin line less, and not later.
-    const v = new DataView(e.data)
-    for (let o = 0; o + 8 <= b.length; o += 4 + (b[o + 1] | b[o + 2] << 8 | b[o + 3] << 16)) if (b[o] === 2) { seen.setUint32(1, v.getUint32(o + 4, true), true); if (s.bufferedAmount < 256) s.send(seen); break }
+    const got = seen(e.data)
+    if (got && s.bufferedAmount < 256) s.send(got)
   }
   s.onclose = e => { if (!closed && open && (e.code === REBORN || ending || performance.now() < reborn_)) { closed = true; again() } else if (!closed && (e.code === LOCKED || SOON.test(e.reason))) { closed = true; home(); retry(e.reason) } else if (!closed) { fail(e.reason || (open ? 'The arena is gone.' : `Nobody answers at ${where}.`)); home() } }
   return { kind: 'far', say: m => {
@@ -85,6 +90,9 @@ function far(where, first, retry, again) {
 // 0 and 1 look through other eyes, 2 rises from the dead.
 const word = what => { const r = b.room(Uint8Array, 8), m = r.now.slice(0, b.x.view_say(what, r.at, r.n)); r.free(); return m }
 const join = name => b.lend(new TextEncoder().encode(name), (at, n) => { const r = b.room(Uint8Array, 64), k = b.x.view_join(at, n, r.at, r.n), m = r.now.slice(0, k); r.free(); return m })
+
+// Says what to be. It counts from the next life on, or at once if this one has just begun.
+const dressed = () => { const r = b.room(Uint8Array, 8), m = r.now.slice(0, b.x.view_dress(dress.guise, r.at, r.n)); r.free(); return m }
 
 // Words in a packet: 3 comes in only to watch, 6 is the password, 7 says something, 9 is the owner's key.
 const tell = (kind, words) => b.lend(new TextEncoder().encode(words), (at, n) => { const r = b.room(Uint8Array, 256), k = b.x.view_tell(kind, at, n, r.at, r.n), m = r.now.slice(0, k); r.free(); return m })
@@ -109,13 +117,15 @@ function dive() {
   go('play')
   if (phone) document.documentElement.requestFullscreen?.().catch(() => {}); else $('#hell').requestPointerLock?.()?.catch?.(() => {})
 }
-const first = (watch, password) => { const name = $('#name').value.trim(); return [...password ? [tell(6, password)] : [], watch ? tell(3, name) : join(name)] }
+const first = (watch, password) => { const name = $('#name').value.trim(); return [...password ? [tell(6, password)] : [], ...watch ? [tell(3, name)] : [join(name), dressed()]] }
+// Comes in, or changes from a watcher into a demon.
+const come = () => { arena.say(join($('#name').value.trim())); arena.say(dressed()) }
 
 // Nowhere is an arena of one's own.
 async function descend(where, watch, password, tries = 0) {
   waiting++
   begin()
-  if (!where) { if (!watch) arena.say(join($('#name').value.trim())); return dive() }
+  if (!where) { if (!watch) come(); return dive() }
   const { room, at, meeting } = place(where)
   if (room) return enter(room, meeting, watch, password)
   // A server wants three seconds between one try and the next.
@@ -171,7 +181,7 @@ async function enter(code, meeting, watch, password, tries = 0) {
       location.hash = `room=${code}${meeting === meets() ? '' : `&home=${meeting}`}`
       dive()
     },
-    frame: hear,
+    frame(data) { hear(data); const got = seen(data); if (got) g.say(got) },
     async lost(why, n) {
       status('')
       if (arena.say === g.say) home()
@@ -248,7 +258,7 @@ $('#openform').onsubmit = e => {
   }))
   $('#rkey').value = ''
 }
-$('#ready').onclose = () => { if (arena.kind !== 'host') return; if ($('#goin').disabled) return home(); arena.say(join($('#name').value.trim())); dive() }
+$('#ready').onclose = () => { if (arena.kind !== 'host') return; if ($('#goin').disabled) return home(); come(); dive() }
 document.querySelectorAll('.copy').forEach(e => { e.onclick = async () => { const i = e.parentElement.querySelector('input'); try { await navigator.clipboard.writeText(i.value) } catch { i.select(); document.execCommand('copy') }; e.textContent = 'copied'; setTimeout(() => { e.textContent = 'copy' }, 1500) } })
 addEventListener('beforeunload', e => { if (arena?.door?.guests) e.preventDefault() })
 addEventListener('pagehide', () => arena?.close())
@@ -301,7 +311,7 @@ function company() {
 
 // The dead, and those who only came to watch, press the same keys for other things.
 let watching = 0, since = 0, before = 0
-function ask_(what) { if (what === 2 && said[34] === 2) arena.say(join($('#name').value.trim())); else arena.say(word(what)) }
+function ask_(what) { if (what === 2 && said[34] === 2) come(); else arena.say(word(what)) }
 function spectate(s, t) {
   if (said[34] !== watching) { watching = said[34]; since = t; document.body.dataset.watch = watching; document.querySelectorAll('.again').forEach(e => put(e, watching === 2 ? 'join in' : 'rise again')) }
   const now = (s[4] & 32 ? 4 : 0) | (s[4] & 1 || !phone && s[0] > .5 ? 2 : 0) | (s[4] & 2 || !phone && s[0] < -.5 ? 1 : 0), fresh = now & ~before
@@ -319,7 +329,7 @@ const stats = { arena: 0, frame: 16, view: 0 }
 const helped = +(ask.get('help') ?? (phone ? 1 : 0))
 let ending = ''
 let quality = +(ask.get('quality') ?? localStorage.royaleQuality ?? (phone ? .45 : 1)), sure = 0, last = performance.now(), owed = 0, tilesDue = true, words = '', heads = [], beat = 0
-const fixed = ask.has('quality'), said = new Float32Array(104)
+const fixed = ask.has('quality'), said = new Float32Array(272)
 
 function frame(t) {
   requestAnimationFrame(frame)
@@ -337,7 +347,7 @@ function frame(t) {
 
   const s = touch.read(dt)
   spectate(s, t)
-  if (state !== 'play') { s.fill(0); s[2] = dt * .07 }
+  if (state !== 'play') { s.fill(0); s[2] = state === 'dress' ? 0 : dt * .07 }
   R.now.now.set([dt, Math.min(owed / TICK, 1), innerWidth, innerHeight, quality, ...s, helped])
   owed += dt
   if (state === 'play') {
@@ -347,7 +357,7 @@ function frame(t) {
       if (n) arena.say(R.words.now.slice(0, n))
     }
   } else owed = TICK
-  b.x.view_frame(view, R.now.at, 12, R.uni.at, 96, R.land.at, R.land.n, R.souls.at, R.souls.n, R.cubes.at, R.cubes.n, R.fx.at, R.fx.n, R.cues.at, R.cues.n, R.said.at, 104)
+  b.x.view_frame(view, R.now.at, 12, R.uni.at, 96, R.land.at, R.land.n, R.souls.at, R.souls.n, R.cubes.at, R.cubes.n, R.fx.at, R.fx.n, R.cues.at, R.cues.n, R.said.at, 272)
   said.set(R.said.now)
   if (!said[24]) return
   document.body.classList.add('ready')
@@ -359,7 +369,7 @@ function frame(t) {
   const counts = [...said.slice(40, 104)], souls = counts.reduce((a, c) => a + c)
   paint.ready(counts)
   paint.draw({
-    u: R.uni.now, landData: R.land.now.subarray(0, (said[5] + said[6]) * 4), seen: said[5], shaded: said[6], soulData: R.souls.now.subarray(0, souls * 16), counts,
+    u: R.uni.now, landData: R.land.now.subarray(0, (said[5] + said[6]) * 4), seen: said[5], shaded: said[6], soulData: R.souls.now.subarray(0, souls * 16), counts, arms: said.subarray(104, 272),
     cubeData: R.cubes.now.subarray(0, said[4] * 8), cubeCount: said[4], fxData: R.fx.now.subarray(0, said[7] * 12), fxCount: said[7]
   })
   const cues = R.cues.now
@@ -443,6 +453,17 @@ function hall() {
   $('#nogods').hidden = gods.length > 0
 }
 
+// Who to be
+// ---------
+let came = 'menu'
+const dress = dresser($('#dress'), {
+  pack: l => b.x.view_guise(...l), mirror: (...a) => b.x.view_mirror(view, ...a),
+  done() { dress.close(); held(); if (said[34] !== 2 && arena?.kind) arena.say(dressed()); go(came); if (came === 'play' && !phone) $('#hell').requestPointerLock?.()?.catch?.(() => {}) }
+})
+const held = () => { document.querySelectorAll('.who').forEach(e => put(e, `${dress.name}, with ${/^[aeiou]/i.test(dress.arm) ? 'an' : 'a'} ${dress.arm.toLowerCase()}: change`)); $('#thumbs [data-push="1"]').textContent = dress.arm.split(' ').at(-1); put($('#armed'), dress.arm.toLowerCase()) }
+document.querySelectorAll('.who').forEach(e => { e.onclick = () => { came = state; go('dress'); dress.open() } })
+held()
+
 // Doors
 // -----
 $('#name').value = localStorage.royaleName ?? ''
@@ -458,9 +479,10 @@ $('#pause').onclick = () => go('pause')
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return
   if (e.code === 'Escape' && state === 'play') go('pause')
+  if (e.code === 'Escape' && state === 'dress') $('#dress .main').click()
   if ((e.code === 'Enter' || e.code === 'KeyT') && state === 'play' && arena.kind !== 'solo') { e.preventDefault(); talk(true) }
   if (e.code === 'KeyM') { sound.toggle(); mute() }
-  if (e.code === 'KeyH' && state !== 'play' && !$('#hall').open) hall()
+  if (e.code === 'KeyH' && state !== 'play' && state !== 'dress' && !$('#hall').open) hall()
 })
 document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && state === 'play' && !phone) go('pause') })
 document.addEventListener('visibilitychange', () => sound.quiet(document.hidden))

@@ -1,0 +1,256 @@
+/// What a demon holds, and what it looks like. Only the weapon matters in a fight.
+namespace royale.hell
+
+pub const AXE: u8 = 0
+pub const SWORD: u8 = 1
+pub const HAMMER: u8 = 2
+pub const HALBERD: u8 = 3
+/// Somebody's spine.
+pub const WHIP: u8 = 4
+/// Ribs and gut, and it shoots more ribs.
+pub const BOW: u8 = 5
+pub const ARMS: u8 = 6
+
+/// One blow of a weapon, as parts of what an axe's first blow is.
+@derive(Copy)
+pub struct Blow {
+    /// How long it takes, and how hard it bites.
+    pub secs: f32 = 1.0, pub bite: f32 = 1.0
+    /// How far ahead somebody must be: 1 is straight ahead, 0 beside, and -2 anywhere.
+    pub ahead: f32 = 0.25
+    pub long: f32 = 1.0
+    /// How hard it throws, away or (below 0) closer, and up.
+    pub push: f32 = 5.0, pub up: f32 = 1.5
+}
+
+/// Each weapon has three blows in a row and one from the air.
+///
+/// An axe is even. A sword is slow, wide, and ends in a long thrust. A hammer is slower still, dazes, and ends by
+/// breaking the ground. A halberd stings at the end of its reach, and hooks people in. A whip reaches farthest,
+/// opens wounds that go on bleeding, and drags its prey home. A bow does the least, from far away.
+pub fn blow_of(arm: u8, act: u8) -> Blow {
+    match arm {
+        SWORD => match act {
+            BACKHAND => Blow { secs: 1.2, bite: 1.4, ahead: -0.15, long: 1.25, push: 6.0 }
+            CHOP => Blow { secs: 1.5, bite: 2.1, ahead: 0.82, long: 1.75, push: 9.0, up: 2.0 }
+            SPIN => Blow { bite: 1.3, ahead: -2.0, long: 1.3, up: 3.0 }
+            _ => Blow { secs: 1.25, bite: 1.3, ahead: -0.15, long: 1.25, push: 6.0 }
+        }
+        HAMMER => match act {
+            BACKHAND => Blow { secs: 1.6, bite: 2.0, ahead: 0.4, long: 1.0, push: 9.0, up: 9.0 }
+            CHOP => Blow { secs: 1.9, bite: 2.6, ahead: 0.0, long: 1.0, push: 9.0, up: 5.0 }
+            SPIN => Blow { secs: 1.2, bite: 1.6, ahead: -2.0, long: 1.05, push: 9.0, up: 4.0 }
+            _ => Blow { secs: 1.65, bite: 1.9, ahead: 0.3, long: 1.05, push: 13.0, up: 3.0 }
+        }
+        HALBERD => match act {
+            BACKHAND => Blow { secs: 1.25, bite: 1.15, ahead: -0.1, long: 1.5, push: 6.0 }
+            CHOP => Blow { secs: 1.5, bite: 1.9, ahead: 0.7, long: 1.6, push: -8.0, up: 2.0 }
+            SPIN => Blow { bite: 1.0, ahead: -2.0, long: 1.5, up: 3.0 }
+            _ => Blow { secs: 1.0, bite: 1.05, ahead: 0.86, long: 1.7, push: 4.0 }
+        }
+        WHIP => match act {
+            BACKHAND => Blow { secs: 1.05, bite: 0.5, ahead: 0.3, long: 2.0, push: 1.0, up: 0.0 }
+            CHOP => Blow { secs: 1.5, bite: 1.0, ahead: 0.86, long: 2.7, push: -14.0, up: 3.0 }
+            SPIN => Blow { bite: 0.7, ahead: -2.0, long: 2.0, up: 2.0 }
+            _ => Blow { secs: 0.95, bite: 0.5, ahead: 0.86, long: 2.4, push: 1.0, up: 0.0 }
+        }
+        BOW => match act {
+            BACKHAND => Blow { secs: 1.15, bite: 1.05 }
+            CHOP => Blow { secs: 1.6, bite: 0.8 }
+            SPIN => Blow { secs: 1.1, bite: 0.6, ahead: -2.0 }
+            _ => Blow { secs: 1.25, bite: 1.05 }
+        }
+        _ => match act {
+            BACKHAND => Blow { secs: 0.9, bite: 1.15, ahead: 0.0 }
+            CHOP => Blow { secs: 1.35, bite: 2.2, ahead: 0.5, long: 1.2, push: 11.0, up: 5.0 }
+            SPIN => Blow { bite: 1.15, ahead: -2.0, long: 1.1, up: 3.0 }
+            _ => Blow { secs: 0.95, bite: 1.05, ahead: 0.1 }
+        }
+    }
+}
+
+/// How far an arrow flies, and how fast.
+pub fn flight_of(scale: f32) -> f32 { 24.0 + 7.0 * scale }
+pub fn haste_of_arrow(scale: f32) -> f32 { 38.0 + 3.0 * scale }
+
+/// How close somebody must come before the first blow can land, without their own girth.
+pub fn reach_with(arm: u8, scale: f32) -> f32 { if arm == BOW { flight_of(scale) * 0.7 } else { reach_of(scale) * blow_of(arm, SWING).long } }
+
+/// Seconds between two drops from a wound, and how long it stays open.
+pub const DRIP: u32 = 12
+pub const BLEEDS: f32 = 2.4
+
+/// An arrow. It keeps to the ground like a wave, so nobody has to aim up or down.
+@derive(Copy)
+pub struct Arrow {
+    pub owner: u32, pub x: f32, pub y: f32, pub z: f32, pub dx: f32, pub dy: f32
+    pub left: f32, pub speed: f32, pub bite: f32, pub up: f32
+}
+
+/// Flies one step over the ground. False once it is spent or stuck in a hill. Browsers foresee this too.
+pub fn Arrow.fly(mut a: Arrow, top: [u8], dt: f32) -> bool {
+    let go = a.speed * dt
+    a.x += a.dx * go
+    a.y += a.dy * go
+    a.left -= go
+    if a.left <= 0.0 || a.x < 3.0 || a.y < 3.0 || a.x > WORLD - 3.0 || a.y > WORLD - 3.0 { return false }
+    let floor = height(top, a.x, a.y)
+    if floor > a.z + 0.9 { return false }
+    let goal = floor + a.up
+    a.z = if goal > a.z { std.f32.min(goal, a.z + 15.0 * dt) } else { std.f32.max(goal, a.z - 9.0 * dt) }
+    true
+}
+
+// Looks
+// -----
+
+/// A weapon and a face in 16 bits: 3 for the weapon, 4 for the skin, 3 for what glows, 3 for the horns, 3 for the mask.
+pub const HIDES: u16 = 10
+pub const GLOWS: u16 = 8
+pub const HORN_KINDS: u16 = 6
+pub const MASKS: u16 = 4
+
+pub fn guise_of(arm: u8, hide: u16, glow: u16, horns: u16, mask: u16) -> u16 {
+    (arm % ARMS).to_u16() | (hide % HIDES) << 3 | (glow % GLOWS) << 7 | (horns % HORN_KINDS) << 10 | (mask % MASKS) << 13
+}
+
+pub fn arm_of(guise: u16) -> u8 { let a = (guise & 7).to_u8(); if a < ARMS { a } else { AXE } }
+
+/// The same guise, or the nearest that exists.
+pub fn sane(guise: u16) -> u16 { guise_of(arm_of(guise), (guise >> 3) & 15, (guise >> 7) & 7, (guise >> 10) & 7, (guise >> 13) & 7) }
+
+/// What a demon nobody plays looks like: always the same for the same number, so nobody has to say it.
+@overflow(wrap)
+pub fn born_as(seed: u64, id: u32) -> u16 {
+    let r = std.rand.splitmix_word(seed + 7331, id.to_u64())
+    let arm = [AXE, AXE, AXE, AXE, AXE, AXE, SWORD, SWORD, SWORD, HAMMER, HAMMER, HALBERD, HALBERD, HALBERD, WHIP, BOW][r & 15]
+    // Most of Hell is the colour of meat.
+    let hide: u16 = if (r >> 4) & 3 < 2 { 0 } else { ((r >> 6) % 10).to_u16() }
+    let glow: u16 = if (r >> 12) & 3 != 0 { 0 } else { ((r >> 14) & 7).to_u16() }
+    let mask: u16 = if (r >> 20) & 3 != 0 { 0 } else { ((r >> 22) & 3).to_u16() }
+    guise_of(arm, hide, glow, ((r >> 24) % 6).to_u16(), mask)
+}
+
+/// Says what a player wants to be from their next life on, or at once if this one has hardly begun.
+pub fn World.dress(mut w: World, id: u32, guise: u16) {
+    let i = id.to_u64()
+    if i >= w.souls.len() || !w.souls[i].player { return }
+    w.wishes[i] = sane(guise)
+    if w.souls[i].life == Life.Rising { w.don(i) }
+}
+
+/// Takes on what was wished for, or for a demon nobody plays, what it was born as.
+fn World.don(mut w: World, i: u64) {
+    let now = if w.souls[i].player { w.wishes[i] } else { born_as(w.ground.seed, i.to_u32()) }
+    w.souls[i].arm = arm_of(now)
+    if now == w.guises[i] { return }
+    w.guises[i] = now
+    w.guises_rev = w.guises_rev.wrapping_add(1)
+    w.dressed.retain { id => id != i.to_u32() }
+    if now != born_as(w.ground.seed, i.to_u32()) { w.dressed.push(i.to_u32()) }
+}
+
+// Fighting
+// --------
+
+/// A bow sings: one arrow, one more, and then three. From the air, all round.
+fn World.shoot(mut w: World, i: u64) {
+    let s = w.souls[i]
+    let (n, apart): (u64, f32) = match s.act { CHOP => (3, 0.13), SPIN => (8, std.f32.TAU / 8.0), _ => (1, 0.0) }
+    let bite = bite_of(s.scale) * blow_of(BOW, s.act).bite * (if s.frenzy > 0.0 { 1.4 } else { 1.0 })
+    for k in 0..n {
+        let yaw = std.f32.rem_euclid(s.body.yaw + (k.to_f32() - (n - 1).to_f32() * 0.5) * apart, std.f32.TAU)
+        let (sin, cos) = std.f32.sin_cos(yaw)
+        let a = arrow_from(i.to_u32(), s.body.x, s.body.y, s.body.z + 1.2 * s.scale, yaw, s.scale)
+        a.bite = bite
+        w.events.push(Event { kind: E_ARROW, a: i.to_u32(), x: s.body.x, y: s.body.y, z: a.z, f: yaw, g: s.scale })
+        w.arrows.push(a)
+    }
+}
+
+/// An arrow that has just left the string.
+pub fn arrow_from(owner: u32, x: f32, y: f32, z: f32, yaw: f32, scale: f32) -> Arrow {
+    let (sin, cos) = std.f32.sin_cos(yaw)
+    Arrow {
+        owner, x: x + cos * 0.6 * scale, y: y + sin * 0.6 * scale, z, dx: cos, dy: sin
+        left: flight_of(scale), speed: haste_of_arrow(scale), bite: 0.0, up: std.f32.min(0.7 + 0.5 * scale, 2.6)
+    }
+}
+
+fn World.fly_arrows(mut w: World) {
+    let near: Vec<u32> = []
+    let k: u64 = 0
+    while k < w.arrows.len() {
+        let a = w.arrows[k]
+        let go = a.speed * TICK
+        let flies = a.fly(w.ground.top, TICK)
+        if flies {
+            w.near(a.x, a.y, go + 3.0, mut near)
+            let first = NOBODY
+            let least = go + 1.0
+            for id in near {
+                let o = w.souls[id.to_u64()]
+                if id == a.owner || !o.up() || w.souls[a.owner.to_u64()].mount == id { continue }
+                let dx = o.body.x - a.x
+                let dy = o.body.y - a.y
+                // How far behind the tip, along the last step.
+                let behind = -(dx * a.dx + dy * a.dy)
+                let side = std.f32.abs(dy * a.dx - dx * a.dy)
+                let r = girth_of(o.scale) * (if o.beast() { breed(o.kind).girth } else { 1.0 }) + 0.25
+                if side > r || behind < -r || behind > go + r { continue }
+                if a.z < o.body.z - 0.8 || a.z > o.body.z + 2.4 * o.scale + 0.6 { continue }
+                if go - behind < least { least = go - behind; first = id }
+            }
+            if first != NOBODY {
+                w.hurt(first.to_u64(), a.owner, a.bite, a.dx * 5.0, a.dy * 5.0, 0.0)
+                flies = false
+            }
+        }
+        if !flies {
+            let last = w.arrows.len() - 1
+            w.arrows[k] = w.arrows[last]
+            w.arrows.truncate(last)
+            continue
+        }
+        w.arrows[k] = a
+        k += 1
+    }
+}
+
+/// A hammer comes down in front of whoever holds it.
+fn World.pound(mut w: World, i: u64) {
+    let s = w.souls[i]
+    let (sin, cos) = std.f32.sin_cos(s.body.yaw)
+    let ahead = reach_of(s.scale) * 0.62
+    let r = 1.3 + 1.05 * s.scale
+    let x = s.body.x + cos * ahead
+    let y = s.body.y + sin * ahead
+    let b = blow_of(HAMMER, CHOP)
+    w.events.push(Event { kind: E_POUND, a: i.to_u32(), x, y, z: s.body.z, f: r })
+    w.blast(i.to_u32(), x, y, s.body.z, r, bite_of(s.scale) * b.bite * (if s.frenzy > 0.0 { 1.4 } else { 1.0 }), b.push + s.scale, i)
+}
+
+/// What a weapon does besides hurting. Nobody is dazed twice in a row.
+fn World.maim(mut w: World, v: u64, by: u64, bite: f32) {
+    let o = w.souls[v]
+    if !o.up() || o.guard > 0.0 || o.act == MOULT { return }
+    let arm = w.souls[by].arm
+    if arm == HAMMER && o.kind != STEED && !is_giant(o.kind) && o.act != STUN && o.trod <= 0.0 && bite > 0.2 * o.max_hp() {
+        o.begin(STUN)
+        o.act_t = 0.65
+        o.trod = 1.8
+    } else if arm == WHIP {
+        o.bleed = BLEEDS
+        o.bled = bite_of(w.souls[by].scale) * 0.09
+        o.bleeder = by.to_u32()
+    } else { return }
+    w.souls[v] = o
+}
+
+/// An open wound drips, and that hurts too.
+fn World.drip(mut w: World, i: u64) {
+    let s = w.souls[i]
+    if s.bleed <= 0.0 { return }
+    w.souls[i].bleed = s.bleed - TICK
+    if (w.tick + i.to_u32()) % DRIP == 0 { w.hurt(i, s.bleeder, s.bled, 0.0, 0.0, 0.0) }
+}

@@ -38,25 +38,27 @@ pub fn view_act(handle: u64, mut out: [u8]) -> u32 {
 }
 
 /// One picture. `now`: seconds since the last, how far into the next step (0 to 1), width, height,
-/// quality, then the six numbers of the stick. `said` is in the order written at the end.
+/// quality, then the numbers of the stick. `said` is in the order written at the end.
 @export("view_frame")
 pub fn view_frame(handle: u64, now: [f32], mut uni: [f32], mut land: [f32], mut souls: [f32], mut cubes: [f32], mut fx: [f32], mut cues: [f32], mut said: [f32]) {
     let .Some(v) = std.hot.try_box_take<View>(handle) else { return }
     defer { std.hot.box_put<View>(handle, move v) }
-    if !v.ready || now.len() < 11 || uni.len() < 96 || said.len() < 40 + LISTS { if said.len() > 24 { said[24] = 0.0 }; return }
+    if !v.ready || now.len() < 11 || uni.len() < 96 || said.len() < 40 + LISTS + ARM_LISTS { if said.len() > 24 { said[24] = 0.0 }; return }
     let dt = std.f32.clamp(now[0], 0.001, 0.1)
     let part = std.f32.clamp(now[1], 0.0, 1.0)
     v.quality = std.f32.clamp(now[4], 0.0, 1.0)
     v.play(dt, now[5..std.num.min(now.len(), 12)])
     v.move_all(dt)
     v.move_bits(dt)
+    v.pose(dt)
     v.dry()
     v.aim(part, now[2], now[3], dt)
     v.uniforms(now[2], now[3], mut uni)
     let (seen, shade) = v.patches(mut land)
     let lights: Vec<f32> = []
     let loose: Vec<f32> = []
-    let counts = v.demons(part, mut souls, mut lights)
+    let by_arm: [u64; 168] = [0; 168]
+    let counts = v.demons(part, mut souls, mut lights, mut by_arm)
     v.glow(mut lights, mut loose)
     v.drift(mut loose)
     let most = cubes.len() / CUBE_FLOATS
@@ -79,6 +81,7 @@ pub fn view_frame(handle: u64, now: [f32], mut uni: [f32], mut land: [f32], mut 
     let power = if on { v.eye_power } else { m.power }
     let rank = if on { v.seen[v.eye.to_u64()].rank } else { m.rank }
     for k in 0..LISTS { said[40 + k] = counts[k].to_f32() }
+    for k in 0..ARM_LISTS { said[40 + LISTS + k] = by_arm[k].to_f32() }
     said[4] = (n_cubes / CUBE_FLOATS).to_f32()
     said[5] = seen.to_f32()
     said[6] = shade.to_f32()
@@ -339,6 +342,28 @@ pub fn view_join(name: [u8], mut out: [u8]) -> u32 {
     b.push_str(royale.hell.tidy(std.bytes.to_str(name) ?? ""))
     copy(b.view_of(), mut out)
 }
+
+/// Shows a demon to whoever is dressing it, or (0) stops. `side` and `up` say where on the screen, from -1 to 1.
+@export("view_mirror")
+pub fn view_mirror(handle: u64, on: u32, guise: u32, rank: u32, side: f32, up: f32) {
+    let .Some(v) = std.hot.try_box_take<View>(handle) else { return }
+    defer { std.hot.box_put<View>(handle, move v) }
+    let look = royale.hell.sane((guise & 65535).to_u16())
+    // A new weapon is shown from its first blow on.
+    let again = !v.mirror.on || royale.hell.arm_of(look) != royale.hell.arm_of(v.mirror.guise)
+    v.mirror = Mirror { on: on != 0, guise: look, rank: std.num.min(rank, 6).to_u8(), side, up, act: if again { royale.hell.SWING } else { v.mirror.act }, act_t: if again { 0.0 } else { v.mirror.act_t }, yaw: v.mirror.yaw }
+}
+
+/// Says what to be from the next life on.
+@export("view_dress")
+pub fn view_dress(guise: u32, mut out: [u8]) -> u32 {
+    let g = royale.hell.sane((guise & 65535).to_u16())
+    copy([royale.hell.P_GUISE, (g & 255).to_u8(), (g >> 8).to_u8()], mut out)
+}
+
+/// Packs a choice: weapon, skin, glow, horns and mask.
+@export("view_guise")
+pub fn view_guise(arm: u32, hide: u32, glow: u32, horns: u32, mask: u32) -> u32 { royale.hell.guise_of((arm & 255).to_u8(), (hide & 255).to_u16(), (glow & 255).to_u16(), (horns & 255).to_u16(), (mask & 255).to_u16()).to_u32() }
 
 /// The other things to say, by number: look through the pair of eyes before (0) or the next (1),
 /// or rise (2).

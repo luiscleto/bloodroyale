@@ -28,17 +28,19 @@ const WEB: u32 = 7
 @derive(Copy)
 struct Lump {
     part: u32, from: u32, stuff: u32
+    /// Who has it. See kit.blood.
+    kit: u32
     egg: bool
     x: f32, y: f32, z: f32
     hx: f32, hy: f32, hz: f32
 }
 
-struct Clay { lumps: Vec<Lump>, part: u32, from: u32 }
+struct Clay { lumps: Vec<Lump>, part: u32, from: u32, kit: u32 = 0 }
 
-fn Clay.at(mut c: Clay, part: u32, from: u32) { c.part = part; c.from = from }
+fn Clay.at(mut c: Clay, part: u32, from: u32) { c.part = part; c.from = from; c.kit = 0 }
 
 fn Clay.lump(mut c: Clay, stuff: u32, egg: bool, x: f32, y: f32, z: f32, hx: f32, hy: f32, hz: f32) {
-    c.lumps.push(Lump { part: c.part, from: c.from, stuff, egg, x, y, z, hx, hy, hz })
+    c.lumps.push(Lump { part: c.part, from: c.from, kit: c.kit, stuff, egg, x, y, z, hx, hy, hz })
 }
 
 /// A curved spike of `n` lumps from one point towards another, bending by `(bx, by, bz)`.
@@ -69,6 +71,7 @@ priv fn sculpt() -> Vec<Lump> {
     c.lump(SKIN, true, 0.42, 0.0, 1.61, 0.12, 0.12, 0.09)
     c.lump(EMBER, false, 0.475, 0.075, 1.70, 0.035, 0.035, 0.022)
     c.lump(EMBER, false, 0.475, -0.075, 1.70, 0.035, 0.035, 0.022)
+    c.kit = KIT_HORNS
     c.spike(HORN, 0.26, 0.13, 1.79, -0.02, 0.10, 0.13, 0.05, 0.0, 0.05, 0.055)
     c.spike(HORN, 0.26, -0.13, 1.79, -0.02, -0.10, 0.13, 0.05, 0.0, 0.05, 0.055)
     c.at(JAW, 0)
@@ -90,6 +93,7 @@ priv fn sculpt() -> Vec<Lump> {
         c.lump(HORN, false, 0.05, 0.18 * side, 0.055, 0.14, 0.09, 0.055)
     }
     c.at(AXE, 0)
+    c.kit = KIT_ARM
     c.lump(HIDE, false, 0.17, -0.54, 0.95, 0.035, 0.035, 0.62)
     c.lump(IRON, false, 0.36, -0.54, 1.40, 0.16, 0.028, 0.10)
     c.lump(IRON, false, 0.46, -0.54, 1.40, 0.055, 0.024, 0.20)
@@ -97,10 +101,12 @@ priv fn sculpt() -> Vec<Lump> {
 
     // Monster: real horns, and spines.
     c.at(HEAD, 1)
+    c.kit = KIT_HORNS
     for side in [1.0f32, -1.0] { c.spike(HORN, 0.24, 0.13 * side, 1.80, -0.10, 0.34 * side, 0.12, 0.26, -0.06 * side, 0.30, 0.07) }
     c.at(TORSO, 1)
     for k in 0..4u64 { let t = k.to_f32(); c.spike(HORN, -0.16, 0.0, 1.05 + 0.16 * t, -0.20, 0.0, 0.10, -0.04, 0.0, 0.06, 0.05) }
     c.at(AXE, 1)
+    c.kit = KIT_ARM
     c.lump(IRON, false, 0.52, -0.54, 1.40, 0.05, 0.024, 0.29)
     c.lump(BLADE, false, 0.585, -0.54, 1.40, 0.025, 0.02, 0.31)
 
@@ -117,6 +123,7 @@ priv fn sculpt() -> Vec<Lump> {
         for k in 0..3u64 { let t = k.to_f32() - 1.0; c.spike(HORN, 0.08 + 0.12 * t, 0.50 * side, 1.55, 0.05 * t, 0.17 * side, 0.20, 0.0, 0.02 * side, 0.08, 0.055) }
     }
     c.at(AXE, 2)
+    c.kit = KIT_ARM
     c.lump(BLADE, false, 0.60, -0.54, 1.40, 0.05, 0.022, 0.40)
     c.lump(BLADE, false, 0.54, -0.54, 1.78, 0.06, 0.022, 0.07)
     c.lump(BLADE, false, 0.54, -0.54, 1.02, 0.06, 0.022, 0.07)
@@ -150,6 +157,7 @@ priv fn sculpt() -> Vec<Lump> {
     }
     for side in [1.0f32, -1.0] { for k in 0..3u64 { let t = k.to_f32(); c.spike(HORN, -0.12, 0.20 * side, 1.25 + 0.14 * t, -0.42, 0.24 * side, 0.22, 0.08, 0.05 * side, 0.22, 0.06) } }
     c.at(AXE, 4)
+    c.kit = KIT_ARM
     c.lump(BLADE, false, -0.10, -0.54, 1.40, 0.10, 0.026, 0.16)
     c.lump(BLADE, false, -0.22, -0.54, 1.40, 0.06, 0.022, 0.36)
     c.lump(BLADE, false, 0.68, -0.54, 1.40, 0.05, 0.020, 0.50)
@@ -181,20 +189,29 @@ priv fn sculpt() -> Vec<Lump> {
         c.lump(EMBER, false, 0.17, 0.85 * cos + 0.05, 2.07 + 0.85 * sin, 0.02, 0.025, 0.025)
         c.lump(EMBER, false, 0.17, 0.85 * cos - 0.05, 2.07 + 0.85 * sin, 0.02, 0.025, 0.025)
     }
+    c.weapons()
+    c.heads()
     c.lumps
 }
 
 /// The demon cut into cubes of side `cell`: 4 numbers a corner, 6 corners a face. The fourth number
-/// packs part, stuff, rank and which way the face looks.
+/// packs part, stuff, rank, which way the face looks, and whose kit it is.
 pub fn demon(cell: f32) -> Vec<f32> {
     let lumps = sculpt()
     let out: Vec<f32> = []
     // By rank, so that a Beast is drawn without the parts it hasn't grown.
-    for from in 0..7u32 {
-        for part in 0..11u32 {
-            let mine: Vec<Lump> = []
-            for l in lumps { if l.part == part && l.from == from { mine.push(l) } }
-            if mine.len() > 0 { carve(mine, cell, mut out) }
+    // First what is drawn for everybody, then each weapon, which only its owners draw.
+    for group in 0..royale.hell.ARMS.to_u32() + 1 {
+        for from in 0..7u32 {
+            for part in 0..11u32 {
+                for kit in 0..KIT_MASK + 4 {
+                    let weapon = if kit >= KIT_ARM && kit < KIT_HORNS { kit } else { 0 }
+                    if weapon != group { continue }
+                    let mine: Vec<Lump> = []
+                    for l in lumps { if l.part == part && l.from == from && l.kit == kit { mine.push(l) } }
+                    if mine.len() > 0 { carve(mine, cell, mut out) }
+                }
+            }
         }
     }
     out
@@ -248,7 +265,7 @@ fn carve(lumps: [Lump], cell: f32, mut out: Vec<f32>) {
                     let axis = side / 2
                     let up = side % 2 == 0
                     if grid[if up { i + stride[axis] } else { i - stride[axis] }] != 0 { continue }
-                    let word = lumps[0].part + (grid[i] - 1).to_u32() * 16 + lumps[0].from * 256 + side.to_u32() * 2048
+                    let word = lumps[0].part + (grid[i] - 1).to_u32() * 16 + lumps[0].from * 256 + side.to_u32() * 2048 + lumps[0].kit * 16384
                     let u = (axis + 1) % 3
                     let v = (axis + 2) % 3
                     for corner in (if up { [0u64, 1, 2, 2, 1, 3] } else { [0u64, 2, 1, 1, 2, 3] }) {

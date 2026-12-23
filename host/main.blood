@@ -702,6 +702,7 @@ priv fn handle_ws(
                     let .Some(n) = conns[slot].member else { return false }
                     if packet.len() == 5 && packet[0] == royale.hell.P_SEEN {
                         conns[slot].pace.see(royale.hell.u32_at(packet, 1), world.tick)
+                        if conns[slot].viewer is .Some(v) { world.lag(v.id, royale.hell.u32_at(packet, 1)) }
                         continue
                     }
                     if royale.hell.is_for_room(packet) {

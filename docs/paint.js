@@ -67,12 +67,16 @@ export function painter(canvas, b) {
     const buf = gl.createBuffer()
     gl.bindVertexArray(souls.vao)
     gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, r.now.subarray(0, n), gl.STATIC_DRAW)
-    // Where each rank's own parts end.
-    const ends = Array(7).fill(0), v = r.now
-    for (let j = 0; j < n; j += 4) ends[(v[j + 3] >> 8) & 7] = j / 4 + 1
-    for (let j = 1; j < 7; j++) ends[j] ||= ends[j - 1]
+    // Where the parts of each rank end: first those everybody has, then those of each weapon.
+    const v = r.now, groups = Array.from({ length: 7 }, () => ({ from: -1, ends: Array(7).fill(0) }))
+    for (let j = 0; j < n; j += 4) {
+      const kit = v[j + 3] >> 14, g = groups[kit > 0 && kit < 7 ? kit : 0]
+      if (g.from < 0) g.from = j / 4
+      g.ends[(v[j + 3] >> 8) & 7] = j / 4 + 1 - g.from
+    }
+    for (const g of groups) for (let j = 1; j < 7; j++) g.ends[j] ||= g.ends[j - 1]
     r.free()
-    return { buf, ends }
+    return { buf, groups }
   })
   // A beast is cut the first time one is seen: seven kinds of four cuts, after the demon's own four.
   const beasts = []
@@ -107,7 +111,7 @@ export function painter(canvas, b) {
   const use = (p, u) => { gl.useProgram(p.p); if (p.at.U) gl.uniform4fv(p.at.U, u) }
   const bind = (unit, t) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t) }
 
-  function demons(p, counts, u, shadow) {
+  function demons(p, counts, arms, u, shadow) {
     use(p, u); gl.uniform1i(p.at.into_shadow, shadow)
     gl.bindVertexArray(souls.vao)
     let first = 0
@@ -118,7 +122,16 @@ export function painter(canvas, b) {
         const m = wild ? beasts[k - 28 + i - near] : cuts[i]
         gl.bindBuffer(gl.ARRAY_BUFFER, m.buf); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(0, 0)
         souls.aim(first); gl.uniform1f(p.at.cell, CELLS[i])
-        gl.drawArraysInstanced(gl.TRIANGLES, 0, wild ? m.end : m.ends[k % 7], n)
+        if (wild) gl.drawArraysInstanced(gl.TRIANGLES, 0, m.end, n)
+        else {
+          gl.drawArraysInstanced(gl.TRIANGLES, 0, m.groups[0].ends[k % 7], n)
+          // Whoever holds the same thing stands together.
+          for (let a = 0, at = first; a < 6; a++) {
+            const some = arms[k * 6 + a], g = m.groups[a + 1]
+            if (some) { souls.aim(at); gl.drawArraysInstanced(gl.TRIANGLES, g.from, g.ends[k % 7], some) }
+            at += some
+          }
+        }
       }
       first += n
     })
@@ -132,7 +145,7 @@ export function painter(canvas, b) {
       bind(0, ground)
       for (let k = 0; k < n; k++) gl.texSubImage2D(gl.TEXTURE_2D, 0, ids[k] % 64 * 16, (ids[k] >> 6) * 16, 16, 16, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, px, k * 1024)
     },
-    draw({ u, landData, seen, shaded, soulData, counts, cubeData, cubeCount, fxData, fxCount }) {
+    draw({ u, landData, seen, shaded, soulData, counts, arms, cubeData, cubeCount, fxData, fxCount }) {
       land.fill(landData); souls.fill(soulData); cubes.fill(cubeData); fx.fill(fxData)
       gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true)
       if (shaded) {
@@ -141,12 +154,12 @@ export function painter(canvas, b) {
         bind(1, null)
         use(P.groundShade, u); gl.uniform1i(P.groundShade.at.into_shadow, 1)
         gl.bindVertexArray(land.vao); land.aim(seen); gl.drawArraysInstanced(gl.TRIANGLES, 0, 18 * 256, shaded)
-        demons(P.soulShade, counts, u, 1)
+        demons(P.soulShade, counts, arms, u, 1)
         gl.disable(gl.POLYGON_OFFSET_FILL)
       }
       bind(1, shade)
       gl.bindFramebuffer(gl.FRAMEBUFFER, frame.solid); gl.viewport(0, 0, W, H); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
-      gl.enable(gl.CULL_FACE); demons(P.soul, counts, u, 0); gl.disable(gl.CULL_FACE)
+      gl.enable(gl.CULL_FACE); demons(P.soul, counts, arms, u, 0); gl.disable(gl.CULL_FACE)
       use(P.ground, u); gl.uniform1i(P.ground.at.into_shadow, 0)
       gl.bindVertexArray(land.vao); land.aim(0); gl.drawArraysInstanced(gl.TRIANGLES, 0, 18 * 256, seen)
       if (cubeCount) { use(P.cube, u); gl.bindVertexArray(cubes.vao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, cubeCount) }

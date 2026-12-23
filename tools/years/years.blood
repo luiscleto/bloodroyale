@@ -5,7 +5,7 @@ pub fn main() {
     provide { std.sys.Host } {
         let souls = std.num.parse_u64(std.sys.Env.arg(0) ?? "1000") ?? 1000
         let minutes = std.num.parse_u64(std.sys.Env.arg(1) ?? "10") ?? 10
-        if (std.sys.Env.arg(2) ?? "") == "novice" { let how = std.sys.Env.arg(3) ?? "careful"; novice(souls, minutes, how != "reckless", how == "thumbs" || how == "helped", how == "helped"); return }
+        if (std.sys.Env.arg(2) ?? "") == "novice" { let how = std.sys.Env.arg(3) ?? "careful"; novice(souls, minutes, how != "reckless", how == "thumbs" || how == "helped", how == "helped", std.num.parse_u8(std.sys.Env.arg(4) ?? "0") ?? 0); return }
         let blood = std.num.parse_u64(std.sys.Env.arg(2) ?? "0") ?? 0
         if blood > 0 { hero(souls, minutes, blood.to_f32()); return }
         let w = royale.hell.World.new(7, souls)

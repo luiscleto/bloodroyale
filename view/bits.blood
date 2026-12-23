@@ -188,6 +188,24 @@ fn View.move_bits(mut v: View, dt: f32) {
         v.bits[k] = b
         k += 1
     }
+    let k: u64 = 0
+    while k < v.darts.len() {
+        let a = v.darts[k]
+        let flies = a.fly(v.ground.top, dt)
+        if flies && a.owner != royale.hell.NOBODY {
+            for i in 0..v.seen.len() {
+                let o = v.seen[i]
+                if !o.known || i.to_u32() == a.owner || o.rider == a.owner { continue }
+                let r = royale.hell.girth_of(o.scale) + 0.3
+                if std.f32.abs(o.x - a.x) < r && std.f32.abs(o.y - a.y) < r && a.z > o.z - 0.8 && a.z < o.z + 2.4 * o.scale + 0.6 { flies = false; break }
+            }
+        }
+        if flies { v.darts[k] = a; k += 1; if v.dice.roll() < dt * 30.0 { v.splash(a.x, a.y, a.z, 1, 0.8, 0.06) }; continue }
+        v.splash(a.x, a.y, a.z, 5, 2.5, 0.08)
+        let last = v.darts.len() - 1
+        v.darts[k] = v.darts[last]
+        v.darts.truncate(last)
+    }
     let w: u64 = 0
     while w < v.waves.len() {
         let s = v.waves[w]

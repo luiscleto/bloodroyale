@@ -111,6 +111,20 @@ dialog .row { margin: 16px 0 0 } dialog form { display: block; max-width: none; 
 [data-ride="1"] #ride { animation: beg .5s infinite alternate } @keyframes beg { to { background: #a8701c; color: #fff } }
 #steed { display: none } [data-ride="2"] #steed { display: block } #steed i { background: linear-gradient(#ffb04a, #b0480c); transform: scaleX(var(--steed)) }
 #aim { position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2px; border-radius: 50%; background: var(--bone); opacity: .75 }
+/* Who to be: on the left, or on a phone held upright below, with the demon in what is left. */
+#dress { position: fixed; inset: 0 auto 0 0; width: min(500px, 54vw); display: none; overflow: auto; scrollbar-width: thin; padding: max(18px, env(safe-area-inset-top)) 22px 0 max(22px, env(safe-area-inset-left)); background: #0b0203e8; border-right: 1px solid #6b2620 }
+[data-state=dress] #dress { display: block }
+#dress h2 { font-size: clamp(34px, 6vh, 58px); color: var(--red); margin-bottom: 10px } #dress h3 { font: 700 12px/1 inherit; color: var(--dim); margin: 16px 0 7px; font-size: 12px }
+#dress .demons { display: grid; grid-template-columns: 1fr 1fr; gap: 7px } #dress .demons button { text-align: left; padding: 9px 12px }
+#dress .demons b { display: block; font: 20px/1.1 Anton, Impact, sans-serif; text-transform: uppercase } #dress .demons span { color: var(--dim); font-size: 11.5px }
+#dress .arms, #dress .set { display: flex; flex-wrap: wrap; gap: 6px } #dress .arms button, #dress .set button { padding: 9px 12px; min-height: 40px }
+#dress .about { margin: 8px 0 0; font-size: 13px; min-height: 2.6em; max-width: 46ch }
+#dress .part { display: grid; grid-template-columns: 58px 1fr; gap: 10px; align-items: center; margin-bottom: 7px; font-size: 13px } #dress .part input { padding: 0; min-height: 34px; accent-color: var(--red); width: 100% }
+#dress .set .dot { width: 34px; min-height: 34px; padding: 0; border-radius: 50% }
+#dress [aria-pressed=true] { border-color: var(--bone); background-color: #4a100d; box-shadow: 0 0 0 1px var(--bone) } #dress .dot[aria-pressed=true] { box-shadow: 0 0 0 2px #0b0203, 0 0 0 4px var(--bone) }
+#dress .row { position: sticky; bottom: 0; margin-top: 14px; padding: 10px 0 max(14px, env(safe-area-inset-bottom)); background: #0b0203 }
+@media (orientation: portrait) { #dress { inset: auto 0 0 0; width: auto; height: 56vh; border-right: 0; border-top: 1px solid #6b2620 } #dress h2 { display: none } }
+@media (max-height: 480px) { #dress h2 { display: none } }
 /* Where the last blow came from. */
 #from { position: absolute; left: 50%; top: 50%; width: min(52vmin, 340px); aspect-ratio: 1; border-radius: 50%; border: 7px solid #ff2a1c; box-sizing: border-box; transform: translate(-50%, -50%) rotate(var(--from)); opacity: var(--struck); clip-path: polygon(50% 50%, 22% 0, 78% 0); filter: drop-shadow(0 0 6px #ff2a1c) }
 #heads div { position: absolute; left: 0; top: 0; font-size: 11px; width: 0 }
@@ -192,13 +206,15 @@ dialog p { margin: 10px 0 16px; color: var(--dim) }
 <div id="thumbs"><div id="ring"><div id="knob"></div></div>
   <button data-push="1">Axe</button><button data-push="2">wave</button><button data-push="32">jump</button><button data-push="4">slam</button><button data-push="8">dash</button><button data-push="16">relic</button><button data-push="64">ride</button>
 </div>
-<div id="watch"><p>space: <span class="again"></span> &nbsp; click, or A and D: watch somebody else</p><button data-say="0" aria-label="watch the one before">&#9664;</button><button data-say="2" class="main again"></button><button data-say="1" aria-label="watch the next one">&#9654;</button></div>
+<div id="watch"><p>space: <span class="again"></span> &nbsp; click, or A and D: watch somebody else</p><button data-say="0" aria-label="watch the one before">&#9664;</button><button data-say="2" class="main again"></button><button data-say="1" aria-label="watch the next one">&#9654;</button><button class="who"></button></div>
 <button id="pause">menu</button><button id="chat">chat</button>
 <div id="talk"><ol id="said" role="log" aria-label="Chat"></ol><form id="sayform"><input id="say" maxlength="180" placeholder="say something" autocomplete="off" aria-label="Say something"></form></div>
+<section id="dress" aria-label="Who to be"></section>
 <main id="menu">
   <h1>Blood<span>Royale</span></h1>
   <p class="say">Kill, and drink what they were. Their bodies become the hills you fight on. Drink enough and you become a god, if the rest of Hell lets you.</p>
   <div class="row"><input id="name" maxlength="16" placeholder="your name" autocomplete="off" spellcheck="false" aria-label="Your name"><button id="alone" class="main">Descend</button><button id="look">watch</button></div>
+  <div class="row"><button class="who"></button></div>
   <form id="enter"><input id="where" placeholder="a room's link, or hell.example.com" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="Room or arena"><button>join</button><button value="watch">watch it</button><button type="button" id="host" hidden>open a room</button></form>
   <div id="here" role="status"></div>
   <ul id="rooms" aria-label="Open arenas"></ul>
@@ -206,10 +222,10 @@ dialog p { margin: 10px 0 16px; color: var(--dim) }
 </main>
 <section id="paused">
   <h2>Hell goes on</h2>
-  <div class="row"><button id="back" class="main">Go back in</button><button class="hall">hall of gods</button><button class="mute"></button><button id="leave">leave</button></div>
+  <div class="row"><button id="back" class="main">Go back in</button><button class="who"></button><button class="hall">hall of gods</button><button class="mute"></button><button id="leave">leave</button></div>
   <div id="people"><p id="crewname"></p><ul id="crew"></ul></div>
   <div id="invite" hidden><p>Invite people with this link:</p><div class="copyrow"><input id="link2" readonly aria-label="Link to this room"><button class="copy">copy</button></div></div>
-  <dl class="keys"><dt>WASD</dt><dd>run</dd><dt>click</dt><dd>axe: hold for three blows, the last is the worst; in the air, spin</dd><dt>right click, F</dt><dd>blood wave, from Devil</dd><dt>E</dt><dd>leap and slam, from Tyrant</dd><dt>R</dt><dd>ride a steed that kneels, or get off</dd><dt>Shift</dt><dd>dash, or charge on a steed</dd><dt>Space</dt><dd>jump</dd><dt>Q</dt><dd>use a relic</dd><dt>dead</dt><dd>space to rise again, click to watch somebody else</dd><dt>Enter, T</dt><dd>talk, when others are here</dd><dt>wheel</dt><dd>nearer, farther</dd></dl>
+  <dl class="keys"><dt>WASD</dt><dd>run</dd><dt>click</dt><dd><span id="armed">axe</span>: hold for three blows, the last is the worst; in the air, spin</dd><dt>right click, F</dt><dd>blood wave, from Devil</dd><dt>E</dt><dd>leap and slam, from Tyrant</dd><dt>R</dt><dd>ride a steed that kneels, or get off</dd><dt>Shift</dt><dd>dash, or charge on a steed</dd><dt>Space</dt><dd>jump</dd><dt>Q</dt><dd>use a relic</dd><dt>dead</dt><dd>space to rise again, click to watch somebody else</dd><dt>Enter, T</dt><dd>talk, when others are here</dd><dt>wheel</dt><dd>nearer, farther</dd></dl>
 </section>
 <dialog id="hall"><h2>Hall of gods</h2><p id="nogods">Nobody has done it here yet.</p><ol id="gods"></ol><form method="dialog"><button>close</button></form></dialog>
 <dialog id="open"><h2>Open a room</h2><p>The arena runs in this browser, for as long as this tab is open. A good line carries a dozen people. For more, run a server.</p>

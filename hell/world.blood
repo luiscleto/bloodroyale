@@ -31,6 +31,10 @@ pub const E_ARRIVE: u8 = 18
 pub const E_BROKEN: u8 = 19
 /// Something was spat: `b` is what, `f` which way, `g` how far.
 pub const E_LOB: u8 = 20
+/// A hammer breaks the ground, `f` wide.
+pub const E_POUND: u8 = 21
+/// An arrow leaves the string: `f` which way, `g` how big the archer is.
+pub const E_ARROW: u8 = 22
 
 /// `a` did it, `b` suffered it. What `f` and `g` mean depends on the kind.
 @derive(Copy)
@@ -96,7 +100,16 @@ pub struct World {
     pub time: f32
     /// Height of the sea of blood, in metres.
     pub tide: f32
+    /// Where everybody was in the last few ticks, oldest overwritten first.
+    past: Vec<(f32, f32)>
     pub waves: Vec<Wave>
+    pub arrows: Vec<Arrow>
+    /// What everybody looks like, and what players want to look like next.
+    pub guises: Vec<u16>
+    pub wishes: Vec<u16>
+    pub guises_rev: u32
+    /// Those whose guise a browser can't work out by itself.
+    pub dressed: Vec<u32>
     pub shots: Vec<Shot>
     pub things: Vec<Thing>
     pub chunks: Vec<Chunk>
@@ -151,7 +164,7 @@ pub fn World.new(seed: u64, souls: u64) -> World {
     let w = World {
         ground: Ground.new(seed), souls: Vec.filled(n, Soul {}), names: []
         dice: Dice.new(seed + 77), tick: 0, time: 0.0, tide: LOW_TIDE
-        waves: [], shots: [], things: [], chunks: [], fires: [], giants: [], broken: [], rides_rev: 1, events: []
+        past: Vec.filled(n * PAST, (0.0f32, 0.0f32)), waves: [], arrows: [], guises: Vec.filled(n, 0u16), wishes: Vec.filled(n, 0u16), guises_rev: 1, dressed: [], shots: [], things: [], chunks: [], fires: [], giants: [], broken: [], rides_rev: 1, events: []
         board: [NOBODY; 8], tithe: 0.0, next_relic: 8.0, next_wave: 1, lures: [Lure {}; 5]
         priest: NOBODY, rite: 0.0, glory: -1.0, risen: .None
         journal: [], forgotten: 0, age: 1, hall: Hall {}, names_rev: 1, hall_rev: 1
@@ -162,6 +175,7 @@ pub fn World.new(seed: u64, souls: u64) -> World {
         w.names.push("")
         w.souls[i].mind.nerve = w.dice.roll()
         w.souls[i].kind = kind_of(i, n)
+        w.guises[i] = born_as(seed, i.to_u32())
         w.souls[i].back = w.first_back(i)
     }
     w
@@ -201,6 +215,7 @@ pub fn World.join(mut w: World, name: str) -> Option<u32> {
     let lives = w.souls[i].lives
     w.souls[i] = Soul { player: true, lives }
     w.names[i] = decent(name)
+    w.wishes[i] = 0
     w.names_rev = w.names_rev.wrapping_add(1)
     w.rise(i)
     .Some(i.to_u32())
@@ -254,12 +269,14 @@ pub fn World.step(mut w: World) {
     for i in 0..w.souls.len() { w.live(i) }
     w.shove()
     w.fly_waves()
+    w.fly_arrows()
     w.fly_shots()
     w.watch_things()
     w.keep_fires()
     w.fall_chunks()
     w.erode()
     w.note_ground()
+    w.remember_places()
     if w.due() { w.draw_lines() }
 }
 
@@ -290,6 +307,10 @@ pub fn World.again(mut w: World) {
     w.tide = LOW_TIDE
     w.lures = [Lure {}; 5]
     w.waves.clear()
+    w.arrows.clear()
+    w.guises_rev = w.guises_rev.wrapping_add(1)
+    w.dressed.clear()
+    for i in 0..w.souls.len() { if w.souls[i].player { w.dressed.push(i.to_u32()) } else { w.guises[i] = born_as(seed, i.to_u32()) } }
     w.shots.clear()
     w.things.clear()
     w.chunks.clear()
@@ -492,6 +513,8 @@ priv fn World.live(mut w: World, i: u64) {
         .Alive => ()
     }
     if w.souls[i].rider != NOBODY { w.carry(i); return }
+    w.drip(i)
+    if !w.souls[i].up() { return }
     if w.souls[i].beast() { w.live_beast(i); return }
     if !w.souls[i].player { w.think(i) } else if w.souls[i].unheard < 15 { w.souls[i].unheard += 1 } else if w.souls[i].unheard == 15 {
         // Half a second without a word: the line is down. Nobody runs and swings on for as long as that lasts.
@@ -597,12 +620,10 @@ priv fn World.cool(mut w: World, i: u64) {
 }
 
 /// Seconds each thing takes.
-pub fn act_secs(act: u8, scale: f32) -> f32 {
+pub fn act_secs(arm: u8, act: u8, scale: f32) -> f32 {
     match act {
-        SWING => swing_of(scale)
-        BACKHAND => swing_of(scale) * 0.92
-        CHOP => swing_of(scale) * 1.4
-        SPIN => 0.62 * raised(scale, 0.3)
+        SWING | BACKHAND | CHOP => swing_of(scale) * blow_of(arm, act).secs
+        SPIN => 0.62 * raised(scale, 0.3) * blow_of(arm, act).secs
         CHARGE => 0.9
         SPIT => 0.8
         WAVE => 0.55
@@ -622,12 +643,15 @@ priv fn World.act(mut w: World, i: u64) {
     if b & B_RIDE != 0 && s.act != STUN && s.act != MOULT { w.ride(i) }
     if s.act != IDLE {
         // The blow lands part of the way in.
-        if is_blow(s.act) && !s.struck && s.act_t > 0.4 * act_secs(s.act, s.scale) { w.souls[i].struck = true; w.cleave(i) }
+        if is_blow(s.act) && !s.struck && s.act_t > 0.4 * act_secs(s.arm, s.act, s.scale) {
+            // A person's blow bites for as long as the edge is passing, not for one instant: what they see is a little late.
+            if w.cleave(i) || !s.player || s.act_t > 0.66 * act_secs(s.arm, s.act, s.scale) { w.souls[i].struck = true }
+        }
         if s.act == WAVE && !s.struck && s.act_t > 0.25 { w.souls[i].struck = true; w.loose(i) }
         if s.act == THROW && !s.struck && s.act_t > 0.15 { w.souls[i].struck = true; w.use_relic(i) }
         if s.act == MOULT && !s.struck && s.act_t > 0.7 { w.souls[i].struck = true; w.burst(i) }
         if s.act == LEAP && s.act_t > 0.2 && !s.body.air { w.souls[i].begin(SLAM); w.quake(i) }
-        if w.souls[i].act == s.act && s.act_t > act_secs(s.act, s.scale) { w.souls[i].begin(IDLE) }
+        if w.souls[i].act == s.act && s.act_t > act_secs(s.arm, s.act, s.scale) { w.souls[i].begin(IDLE) }
         return
     }
     if b & B_RELIC != 0 && s.relic != NOTHING {
@@ -665,32 +689,78 @@ priv fn World.act(mut w: World, i: u64) {
 
 pub fn far(a: Body, b: Body) -> f32 { std.f32.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)) }
 
-/// The axe comes round: everybody in front and in reach.
-priv fn World.cleave(mut w: World, i: u64) {
+/// How many ticks are remembered.
+const PAST: u64 = 8
+
+/// Notes where everybody is.
+fn World.remember_places(mut w: World) {
+    if w.players == 0 { return }
+    let n = w.souls.len()
+    let from = w.tick.to_u64() % PAST * n
+    for i in 0..n { w.past[from + i] = (w.souls[i].body.x, w.souls[i].body.y) }
+}
+
+/// Puts `b` where `v` stood when it was easiest to hit for `s`, if it can't be hit where it is.
+fn World.recall(w: World, v: u64, s: Soul, reach: f32, front: f32, mut b: Body) {
+    let (sin, cos) = std.f32.sin_cos(s.body.yaw)
+    let n = w.souls.len()
+    let now = b
+    for age in 0..std.num.min(s.late.to_u64(), PAST - 1) + 1 {
+        let (x, y) = if age == 0 { (now.x, now.y) } else { w.past[(w.tick.to_u64() + PAST - age) % PAST * n + v] }
+        let dx = x - s.body.x
+        let dy = y - s.body.y
+        let d = std.f32.max(std.f32.sqrt(dx * dx + dy * dy), 0.01)
+        // Nobody walks this far in so short a time: a new body.
+        if std.f32.abs(x - now.x) + std.f32.abs(y - now.y) > 4.0 { return }
+        if d <= reach && (dx * cos + dy * sin) / d >= front { b.x = x; b.y = y; return }
+    }
+}
+
+/// Hears how old the arena is that somebody sees.
+pub fn World.lag(mut w: World, id: u32, seen: u32) {
+    let i = id.to_u64()
+    if i < w.souls.len() && w.souls[i].player && seen <= w.tick { w.souls[i].late = std.num.min(w.tick - seen, 255).to_u8() }
+}
+
+/// The weapon comes round: everybody in front and in reach. Whether it met anybody.
+priv fn World.cleave(mut w: World, i: u64) -> bool {
     let s = w.souls[i]
     let (sin, cos) = std.f32.sin_cos(s.body.yaw)
+    if s.arm == BOW { w.shoot(i); return true }
+    if s.arm == HAMMER && s.act == CHOP { w.pound(i); return true }
     // A chain ends in the heaviest blow, which is also the narrowest. A spin has no front.
-    let (much, wide, long, up): (f32, f32, f32, f32) = match s.act { BACKHAND => (1.1, 0.1, 1.0, 1.5), CHOP => (2.0, 0.55, 1.2, 5.0), SPIN => (1.15, -2.0, 1.1, 3.0), _ => (1.0, 0.25, 1.0, 1.5) }
-    let reach = reach_of(s.scale) * long * (if s.mount != NOBODY { 1.35 } else { 1.0 })
+    let blow = blow_of(s.arm, s.act)
+    let reach = reach_of(s.scale) * blow.long * (if s.mount != NOBODY { 1.35 } else { 1.0 })
+    // Whoever stands this close is hit unless they are behind. People get a little more.
+    let close: f32 = if s.player { 0.5 + 0.35 * s.scale } else { 0.0 }
+    if s.player { reach += 0.35 }
+    let met = false
     let near: Vec<u32> = []
     w.near(s.body.x, s.body.y, reach + 4.0, mut near)
-    let bite = bite_of(s.scale) * much * (if s.frenzy > 0.0 { 1.4 } else { 1.0 })
+    let bite = bite_of(s.scale) * blow.bite * (if s.frenzy > 0.0 { 1.4 } else { 1.0 })
     for id in near {
         let v = id.to_u64()
         if v == i || id == s.mount { continue }
         let o = w.souls[v]
-        let d = far(s.body, o.body)
         let girth = girth_of(o.scale) * (if o.beast() { breed(o.kind).girth } else { 1.0 })
+        // Whoever is a little behind the times aims at where somebody stood: that counts too, as far back as they see.
+        if s.late > 0 { w.recall(v, s, reach + girth, blow.ahead, mut o.body) }
+        let d = far(s.body, o.body)
         if d > reach + girth { continue }
         if o.body.z > s.body.z + 2.2 * s.scale + 0.8 || s.body.z > o.body.z + 2.0 * o.scale + 0.8 { continue }
         let ahead = ((o.body.x - s.body.x) * cos + (o.body.y - s.body.y) * sin) / std.f32.max(d, 0.01)
-        if ahead < wide && d > girth_of(s.scale) + girth { continue }
+        if ahead < blow.ahead && d > girth_of(s.scale) + girth + (if ahead > 0.0 { close } else { 0.0 }) { continue }
+        met = true
         // Two axes meeting: neither gets through whole.
-        let parry = !o.beast() && is_blow(o.act) && !o.struck && o.scale > s.scale * 0.6 && w.dice.roll() < 0.35
-        let push = (if s.act == CHOP { 11.0 } else { 5.0 }) * s.scale
-        w.hurt(v, i.to_u32(), if parry { bite * 0.3 } else { bite }, cos * push, sin * push, up)
+        let parry = s.arm != HAMMER && s.arm != WHIP && !o.beast() && is_blow(o.act) && !o.struck && o.scale > s.scale * 0.6 && w.dice.roll() < 0.35
+        let push = blow.push * s.scale
+        // A halberd's edge is at its far end.
+        let bite = bite * (if parry { 0.3 } else { 1.0 }) * (if s.arm != HALBERD { 1.0 } else if d - girth > reach * 0.45 { 1.25 } else { 0.7 })
+        w.hurt(v, i.to_u32(), bite, cos * push, sin * push, blow.up)
+        if s.arm == HAMMER || s.arm == WHIP { w.maim(v, i, bite) }
         if parry { w.events.push(Event { kind: E_CLANG, a: i.to_u32(), b: id, x: o.body.x, y: o.body.y, z: o.body.z + o.scale }) }
     }
+    met
 }
 
 /// A blood wave leaves the blade. It costs a little of what it is made of.
@@ -938,6 +1008,7 @@ priv fn World.rise(mut w: World, i: u64) {
     w.souls[i].rank = rank_of(w.souls[i].power)
     w.souls[i].scale = scale_of(w.souls[i].power, w.souls[i].rank)
     w.souls[i].hp = health_of(w.souls[i].scale)
+    w.don(i)
 }
 
 /// The driest, safest of a few random places.
@@ -1156,7 +1227,7 @@ fn World.nailed(mut w: World, i: u64, v: Shot) {
     let s = w.souls[i]
     if !s.up() || s.guard > 0.0 { return }
     // A nail can be struck out of the air by whoever sees it coming.
-    let swung = s.act_t / act_secs(s.act, s.scale)
+    let swung = s.act_t / act_secs(s.arm, s.act, s.scale)
     if is_blow(s.act) && swung > 0.2 && swung < 0.7 {
         w.events.push(Event { kind: E_CLANG, a: i.to_u32(), b: v.owner, x: v.x, y: v.y, z: v.z, g: s.scale })
         return

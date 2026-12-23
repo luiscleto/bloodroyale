@@ -23,12 +23,15 @@ const CUBE_FLOATS: u64 = 8
 const FX_FLOATS: u64 = 12
 /// Seven ranks of demon by four cuts, then nine kinds of beast by four.
 const LISTS: u64 = 64
+/// The first of them are of demons, and each of those is kept in order of weapons.
+const DEMON_LISTS: u64 = 28
+const ARM_LISTS: u64 = 28 * 6
 
 const SUN: [f32; 3] = [0.5298, -0.3885, 0.7539]
 
 fn View.play(mut v: View, dt: f32, stick: [f32]) {
     v.clock += dt
-    // stick: move right, move forward, turn, look up, buttons, zoom, and whether to help with aiming
+    // stick: move right, move forward, turn, look up, buttons, zoom, and how much to help with aiming
     v.cam.yaw = std.f32.rem_euclid(v.cam.yaw - stick[2], std.f32.TAU)
     v.cam.pitch = std.f32.clamp(v.cam.pitch + stick[3], -1.25, 0.55)
     v.cam.far = std.f32.clamp(v.cam.far * (1.0 + stick[5]), 0.6, 2.0)
@@ -40,32 +43,52 @@ fn View.play(mut v: View, dt: f32, stick: [f32]) {
     v.pressed = v.pressed | buttons
     let throw = 5.0 + 29.0 * std.f32.clamp((v.cam.pitch + 0.9) / 1.0, 0.0, 1.0)
     v.want = royale.hell.Want { mx: mx / long, my: my / long, yaw: v.cam.yaw, far: throw, buttons }
-    if stick.len() > 6 && stick[6] > 0.0 && v.me.life == 2 { v.help(dt, stick, buttons) }
+    if stick.len() > 6 && stick[6] >= 0.0 && v.me.life == 2 { v.help(dt, stick, buttons) }
 }
 
-/// For thumbs: a blow goes to whoever is near, and the view follows it. Running to one side turns the view too,
-/// so one thumb is enough to get about. Whoever looks round by themselves is left alone.
+/// A blow turns to whoever is in front and steps up to them, so that what looks close enough is. Thumbs get more:
+/// a wider front, a view that follows, and turning by running to one side, so one thumb is enough to get about.
+/// Whoever looks round by themselves is left alone.
 fn View.help(mut v: View, dt: f32, stick: [f32], buttons: u8) {
+    let thumbs = stick[6] > 0.0
     v.unlooked = if std.f32.abs(stick[2]) + std.f32.abs(stick[3]) > 0.0005 { 0.0 } else { v.unlooked + dt }
-    let free = v.unlooked > 0.35
-    if buttons & (royale.hell.B_SWING | royale.hell.B_WAVE) == 0 {
+    let free = thumbs && v.unlooked > 0.35
+    let m = v.me
+    // A tap goes on helping until the blow has landed.
+    let swings = buttons & royale.hell.B_SWING != 0 || (royale.hell.is_blow(m.act) && m.act_t < 0.5 * royale.hell.act_secs(v.arm(v.id), m.act, m.scale))
+    let waves = thumbs && !swings && buttons & royale.hell.B_WAVE != 0
+    if !swings && !waves {
         v.mark = royale.hell.NOBODY
         if free && std.f32.abs(stick[0]) > 0.25 { v.cam.yaw = std.f32.rem_euclid(v.cam.yaw - stick[0] * 1.5 * dt, std.f32.TAU) }
         return
     }
-    v.mark = v.nearest_foe(buttons & royale.hell.B_SWING == 0)
-    if v.mark == royale.hell.NOBODY { return }
-    let o = v.seen[v.mark.to_u64()]
-    v.want.yaw = std.f32.rem_euclid(royale.hell.bearing(o.y - v.me.body.y, o.x - v.me.body.x), std.f32.TAU)
+    let bow = v.arm(v.id) == royale.hell.BOW
+    if bow && !thumbs { return }
+    let (id, gap, reach) = v.nearest_foe(waves || bow, thumbs)
+    v.mark = id
+    if id == royale.hell.NOBODY { return }
+    let o = v.seen[id.to_u64()]
+    let yaw = royale.hell.bearing(o.y - m.body.y, o.x - m.body.x)
+    v.want.yaw = std.f32.rem_euclid(yaw, std.f32.TAU)
+    if swings && !bow {
+        // Steps in, unless the player is on their way somewhere else.
+        let (sin, cos) = std.f32.sin_cos(yaw)
+        let along = v.want.mx * cos + v.want.my * sin
+        let still = v.want.mx * v.want.mx + v.want.my * v.want.my < 0.04
+        if gap > reach * 0.6 && (still || along > 0.35) { v.want.mx = cos; v.want.my = sin }
+        else if gap < reach * 0.35 && along > 0.35 { v.want.mx = v.want.mx * 0.2; v.want.my = v.want.my * 0.2 }
+    }
     if free { v.cam.yaw = std.f32.rem_euclid(v.cam.yaw + royale.hell.turn(v.cam.yaw, v.want.yaw) * (1.0 - std.f32.exp(-2.4 * dt)), std.f32.TAU) }
 }
 
-/// Whom a blow is meant for: close, in view rather than behind, and the same as before if it can be. A wave
-/// goes further, but only to somebody ahead.
-fn View.nearest_foe(v: View, wave: bool) -> u32 {
+/// Whom a blow is meant for: close, in view rather than behind, and the same as before if it can be. What flies
+/// goes further, but only to somebody ahead. Also how far off they are, and how far the blow reaches.
+fn View.nearest_foe(v: View, flies: bool, thumbs: bool) -> (u32, f32, f32) {
     let m = v.me
-    let reach = if wave { 8.0 + 7.5 * m.scale } else { (royale.hell.reach_of(m.scale) + 1.6) * (if m.mount != royale.hell.NOBODY { 1.35 } else { 1.0 }) }
-    let best = royale.hell.NOBODY
+    let arm = v.arm(v.id)
+    let reach = if flies { if arm == royale.hell.BOW { royale.hell.flight_of(m.scale) } else { 8.0 + 7.5 * m.scale } } else { royale.hell.reach_of(m.scale) * royale.hell.blow_of(arm, if royale.hell.is_blow(m.act) { m.act } else { royale.hell.SWING }).long * (if m.mount != royale.hell.NOBODY { 1.35 } else { 1.0 }) }
+    let front: f32 = if flies { 0.6 } else if thumbs { 2.7 } else { 0.95 }
+    let best = (royale.hell.NOBODY, 0.0f32, reach)
     let least: f32 = 1000000.0
     for i in 0..v.seen.len() {
         let o = v.seen[i]
@@ -74,13 +97,13 @@ fn View.nearest_foe(v: View, wave: bool) -> u32 {
         // A broken steed is for riding.
         if o.kind == royale.hell.STEED && o.act == royale.hell.STUN { continue }
         let gap = royale.hell.far(m.body, royale.hell.Body { x: o.x, y: o.y }) - royale.hell.girth_of(o.scale)
-        if gap > reach || std.f32.abs(o.z - m.body.z) > 1.5 + 2.2 * std.f32.max(m.scale, o.scale) { continue }
+        if gap > reach + (if flies { 0.0 } else { 1.7 }) || (!flies && std.f32.abs(o.z - m.body.z) > 1.5 + 2.2 * std.f32.max(m.scale, o.scale)) { continue }
         let off = std.f32.abs(royale.hell.turn(v.cam.yaw, royale.hell.bearing(o.y - m.body.y, o.x - m.body.x)))
-        if off > (if wave { 0.6 } else { 2.7 }) { continue }
-        let cost = gap + off * (if wave { 20.0 } else { 1.6 }) - (if id == v.mark { 1.5 } else { 0.0 })
+        if off > front { continue }
+        let cost = gap + off * (if flies { 20.0 } else { 2.8 }) - (if id == v.mark { 1.5 } else { 0.0 })
         // Nobody picks a fight with a giant by accident.
         if o.scale > 2.2 * m.scale { cost += 4.0 }
-        if cost < least { least = cost; best = id }
+        if cost < least { least = cost; best = (id, gap, reach) }
     }
     best
 }
@@ -102,7 +125,8 @@ fn View.act(mut v: View, mut out: std.bytes.Bytes) {
         if m.act == royale.hell.IDLE {
             if want.buttons & royale.hell.B_SWING != 0 {
                 m.begin(royale.hell.next_blow(m.last, m.since, m.body, m.mount != royale.hell.NOBODY))
-                v.cue(3, 0.55, 0.0, (if m.act == royale.hell.CHOP { 0.85 } else if m.act == royale.hell.SPIN { 1.15 } else { 1.35 }) / std.f32.sqrt(m.scale))
+                m.begun = v.seq
+                v.cue(3, 0.55, 0.0, (if m.act == royale.hell.CHOP { 0.85 } else if m.act == royale.hell.SPIN { 1.15 } else { 1.35 }) * (match v.arm(v.id) { royale.hell.SWORD => 0.85, royale.hell.HAMMER => 0.6, royale.hell.WHIP => 1.6, royale.hell.BOW => 1.7, _ => 1.0 }) / std.f32.sqrt(m.scale))
             }
         }
         if want.buttons & royale.hell.B_JUMP != 0 && !m.body.air && m.act != royale.hell.LEAP { m.body.vz = royale.hell.leap_of(m.scale) * (if m.mount != royale.hell.NOBODY { 1.3 } else { 1.0 }); m.body.air = true }
@@ -119,7 +143,7 @@ fn View.move_all(mut v: View, dt: f32) {
         s.age += dt
         if s.age > 2.4 { v.seen[i].known = false; continue }
         s.act_t += dt
-        if s.act != 8 && s.act != 9 && s.act_t > royale.hell.secs_of(s.kind, s.act, s.scale) + 0.1 { s.act = royale.hell.IDLE }
+        if s.act != 8 && s.act != 9 && s.act_t > royale.hell.secs_of(s.kind, v.arm(i.to_u32()), s.act, s.scale) + 0.1 { s.act = royale.hell.IDLE }
         // Goes where it was heading for a moment after it was last heard of.
         let ahead = std.f32.min(s.age, 0.45)
         let gx = s.tx + s.vx * ahead
@@ -167,7 +191,7 @@ fn View.move_all(mut v: View, dt: f32) {
     m.ez = m.ez * melt
     m.act_t += dt
     m.since += dt
-    if m.act != 8 && m.act != 9 && m.act_t > royale.hell.act_secs(m.act, m.scale) + 0.05 { m.begin(royale.hell.IDLE) }
+    if m.act != 8 && m.act != 9 && m.act_t > royale.hell.act_secs(v.arm(v.id), m.act, m.scale) + 0.05 { m.begin(royale.hell.IDLE) }
     let up = if m.mount == royale.hell.NOBODY { 0.0 } else { saddle_of(m.shown, v.seen[m.mount.to_u64()].scale) }
     m.saddle = royale.hell.chase(m.saddle, up, 9.0, dt)
     m.shown = royale.hell.chase(m.shown, m.scale, 5.0, dt)
@@ -276,6 +300,8 @@ fn View.aim(mut v: View, part: f32, w: f32, h: f32, dt: f32) {
     c.z = std.f32.max(std.f32.max(tz + c.lift, royale.hell.height(v.ground.top, tx, ty) + 0.3), v.tide + 0.5)
     c.ty = (if h > w { 0.80 } else { 0.62 }) * (1.0 + 0.16 * v.rage - 0.05 * v.punch)
     c.tx = c.ty * w / h
+    // Whoever looks into the mirror does so above the fray.
+    if v.mirror.on { c.z = std.f32.max(c.z, v.tide) + 16.0 }
     v.cam = c
 }
 
@@ -421,16 +447,21 @@ fn View.patches(v: View, mut out: [f32]) -> (u64, u64) {
 
 /// Demons on screen by cut, nearest first, and within a cut by rank: writes 16 numbers each and
 /// returns how many of each.
-fn View.demons(mut v: View, part: f32, mut out: [f32], mut fx: Vec<f32>) -> [u64; 64] {
+fn View.demons(mut v: View, part: f32, mut out: [f32], mut fx: Vec<f32>, mut by_arm: [u64; 168]) -> [u64; 64] {
     let lists: Vec<Vec<f32>> = []
-    for _ in 0..LISTS { lists.push([]) }
+    for _ in 0..ARM_LISTS + LISTS - DEMON_LISTS { lists.push([]) }
     let close: u64 = 0
     let c = v.cam
     let sharp = 0.45 + 0.55 * v.quality
-    for i in 0..=v.seen.len() {
+    for i in 0..=v.seen.len() + 1 {
         let own = i == v.seen.len()
-        let s = if own { v.my_shape(part) } else { v.seen[i] }
+        let glass = i > v.seen.len()
+        if glass && !v.mirror.on { break }
+        let s = if glass { v.reflection() } else if own { v.my_shape(part) } else { v.seen[i] }
+        let guise = if glass { v.mirror.guise } else { v.guise(if own { v.id } else { i.to_u32() }) }
         if !s.known || (!own && i.to_u32() == v.id) { continue }
+        // Nobody stands between the mirror and whoever looks into it.
+        if v.mirror.on && !glass && royale.hell.far(royale.hell.Body { x: s.x, y: s.y }, royale.hell.Body { x: c.x, y: c.y }) < 9.0 + 2.0 * s.scale { continue }
         if own && (v.me.life == 0 || v.cam.far < 0.62) { continue }
         // The shape's extra number: 1 for a rider, 10 and more for a beast.
         let shape: f32 = if s.kind == royale.hell.DEMON { 0.0 } else { 10.0 + s.kind.to_f32() }
@@ -440,7 +471,7 @@ fn View.demons(mut v: View, part: f32, mut out: [f32], mut fx: Vec<f32>) -> [u64
             if r.known { s.x = r.x; s.y = r.y; s.z = r.z; s.yaw = r.yaw; s.speed = r.speed; s.phase = r.phase; if r.steed == v.me.mount && r.steed != royale.hell.NOBODY { s.z -= v.me.saddle } }
         }
         let steed = if own { v.me.mount } else { s.steed }
-        if steed != royale.hell.NOBODY {
+        if !glass && steed != royale.hell.NOBODY {
             shape = 1.0
             if !own { s.z += saddle_of(s.scale, v.seen[steed.to_u64()].scale) }
         }
@@ -448,30 +479,61 @@ fn View.demons(mut v: View, part: f32, mut out: [f32], mut fx: Vec<f32>) -> [u64
         let dy = s.y - c.y
         let dz = s.z + s.scale - c.z
         let d = std.f32.sqrt(dx * dx + dy * dy + dz * dz)
-        v.adorn(s, d, own, mut fx)
+        if !glass { v.adorn(s, royale.hell.arm_of(guise), d, own, mut fx) }
         if !c.sees(s.x, s.y, s.z + 1.1 * s.scale, 2.1 * s.scale) { continue }
         let near = d / s.scale
         let cut: u64 = if near < 13.0 * sharp { 0 } else if near < 34.0 * sharp { 1 } else if near < 90.0 * sharp { 2 } else { 3 }
         // Too many up close would choke the card.
         if cut == 0 { close += 1; if close > 60 { cut = 1 } }
-        let list = if s.kind == royale.hell.DEMON { cut * 7 + std.num.min(s.rank, 6).to_u64() } else { 28 + (s.kind.to_u64() - 1) * 4 + cut }
-        let secs = if s.act == royale.hell.DEATH { 1.7 } else if s.act == royale.hell.BIRTH { 0.9 } else { royale.hell.secs_of(s.kind, s.act, s.scale) }
+        let list = if s.kind == royale.hell.DEMON { (cut * 7 + std.num.min(s.rank, 6).to_u64()) * 6 + royale.hell.arm_of(guise).to_u64() } else { ARM_LISTS + (s.kind.to_u64() - 1) * 4 + cut }
+        let secs = if s.act == royale.hell.DEATH { 1.7 } else if s.act == royale.hell.BIRTH { 0.9 } else { royale.hell.secs_of(s.kind, royale.hell.arm_of(guise), s.act, s.scale) }
         let p = std.f32.clamp(s.act_t / secs, 0.0, 1.0)
-        let flags: f32 = (if s.look & L_GUARD != 0 { 1.0 } else { 0.0 }) + (if s.look & L_FRENZY != 0 { 2.0 } else { 0.0 })
-        let seed = royale.hell.hash01(3, i, 1)
+        let flags: f32 = (if s.look & L_GUARD != 0 { 1.0 } else { 0.0 }) + (if s.look & L_FRENZY != 0 { 2.0 } else { 0.0 }) + (if s.kind == royale.hell.DEMON { guise.to_f32() * 4.0 } else { 0.0 }) + (if glass { 262144.0 } else { 0.0 })
+        let seed = if glass { 0.3 } else { royale.hell.hash01(3, i, 1) }
         for x in [s.x, s.y, s.z, s.yaw, s.scale, s.act.to_f32(), p, s.phase, s.rank.to_f32(), s.red, s.flash, seed, std.f32.min(s.speed, 1.2), shape, flags, std.f32.rem_euclid(v.clock, 1000.0)] {
             lists[list].push(x)
         }
     }
     let counts: [u64; 64] = [0; 64]
     let at: u64 = 0
-    for k in 0..LISTS {
+    for k in 0..lists.len() {
         let n = std.num.min(lists[k].len(), (out.len() - at) / SOUL_FLOATS * SOUL_FLOATS)
         for j in 0..n { out[at + j] = lists[k][j] }
         at += n
-        counts[k] = n / SOUL_FLOATS
+        if k < ARM_LISTS { counts[k / 6] += n / SOUL_FLOATS; by_arm[k] = n / SOUL_FLOATS } else { counts[k - ARM_LISTS + DEMON_LISTS] = n / SOUL_FLOATS }
     }
     counts
+}
+
+/// The demon in the mirror: it turns, and shows what it can do.
+priv fn View.reflection(v: View) -> Seen {
+    let c = v.cam
+    let m = v.mirror
+    let scale = 1.0 + 0.08 * m.rank.to_f32()
+    let d: f32 = 6.0 * (if c.ty > c.tx { 1.3 } else { 1.0 })
+    let flat = std.f32.max(std.f32.sqrt(c.f[0] * c.f[0] + c.f[1] * c.f[1]), 0.1)
+    // Straight ahead whichever way the camera tilts, and to one side of what is being pressed.
+    let x = c.x + c.f[0] * d + c.r[0] * m.side * c.tx * d + c.u[0] * m.up * c.ty * d
+    let y = c.y + c.f[1] * d + c.r[1] * m.side * c.tx * d + c.u[1] * m.up * c.ty * d
+    let z = c.z + c.f[2] * d + c.u[2] * m.up * c.ty * d - 1.15 * scale
+    Seen {
+        known: true, x, y, z, yaw: std.f32.atan2(-c.f[1] / flat, -c.f[0] / flat) + m.yaw, scale, act: m.act, act_t: m.act_t, rank: m.rank
+        look: 0, hp: 1.0, red: 0.09 * m.rank.to_f32(), steed: royale.hell.NOBODY, rider: royale.hell.NOBODY
+    }
+}
+
+/// Three blows, one from the air, and a rest.
+fn View.pose(mut v: View, dt: f32) {
+    let m = v.mirror
+    if !m.on { return }
+    m.yaw = 0.55 * std.f32.sin(v.clock * 0.6)
+    m.act_t += dt
+    let secs = if m.act == royale.hell.IDLE { 1.1 } else { royale.hell.act_secs(royale.hell.arm_of(m.guise), m.act, 1.6) }
+    if m.act_t > secs {
+        m.act_t = 0.0
+        m.act = match m.act { royale.hell.IDLE => royale.hell.SWING, royale.hell.SWING => royale.hell.BACKHAND, royale.hell.BACKHAND => royale.hell.CHOP, _ => royale.hell.IDLE }
+    }
+    v.mirror = m
 }
 
 /// The player, in the shape of everybody else.
@@ -487,15 +549,17 @@ priv fn View.my_shape(v: View, part: f32) -> Seen {
 }
 
 /// Light that a demon gives off: the trail of its axe, its aura, its beacon.
-priv fn View.adorn(mut v: View, s: Seen, d: f32, own: bool, mut fx: Vec<f32>) {
+priv fn View.adorn(mut v: View, s: Seen, arm: u8, d: f32, own: bool, mut fx: Vec<f32>) {
     if s.kind != royale.hell.DEMON { v.adorn_beast(s, d, mut fx); return }
-    if royale.hell.is_blow(s.act) && d < 70.0 {
-        let p = s.act_t / royale.hell.act_secs(s.act, s.scale)
+    if royale.hell.is_blow(s.act) && d < 70.0 && arm != royale.hell.BOW {
+        let p = s.act_t / royale.hell.act_secs(arm, s.act, s.scale)
         if p > 0.25 && p < 0.85 || s.act == royale.hell.SPIN {
             let k = 0.18 + 0.9 * s.red
-            let long = royale.hell.reach_of(s.scale) * (if s.act == royale.hell.CHOP { 1.25 } else { 1.05 })
+            let long = royale.hell.reach_of(s.scale) * royale.hell.blow_of(arm, s.act).long * 1.05
             // Each blow leaves a mark of its own: left, right, down and all round.
-            let (kind, b): (f32, f32) = match s.act { royale.hell.BACKHAND => (4.0, -s.scale), royale.hell.CHOP => (7.0, s.scale), royale.hell.SPIN => (6.0, s.scale), _ => (4.0, s.scale) }
+            // What goes straight ahead leaves a straight mark.
+            let straight = s.act == royale.hell.SWING && (arm == royale.hell.HALBERD || arm == royale.hell.WHIP || arm == royale.hell.HAMMER)
+            let (kind, b): (f32, f32) = if straight { (7.0, 0.6 * s.scale) } else { match s.act { royale.hell.BACKHAND => (4.0, -s.scale), royale.hell.CHOP => (7.0, s.scale), royale.hell.SPIN => (6.0, s.scale), _ => (4.0, s.scale) } }
             if s.act == royale.hell.CHOP || s.act == royale.hell.SPIN { k = k * 1.5 }
             light(mut fx, s.x, s.y, s.z + 1.15 * s.scale, s.yaw, long, b, if s.act == royale.hell.SPIN { p } else { (p - 0.25) / 0.5 }, kind, 0.5 + 2.2 * k, 0.34 - 0.25 * s.red, 0.30 - 0.25 * s.red, 0.75 * k + 0.1)
         }
@@ -552,6 +616,25 @@ fn light(mut fx: Vec<f32>, x: f32, y: f32, z: f32, yaw: f32, a: f32, b: f32, t: 
 
 /// Waves, rings, relics and shots.
 fn View.glow(mut v: View, mut fx: Vec<f32>, mut cubes: Vec<f32>) {
+    if v.mirror.on {
+        // Something to stand on.
+        let s = v.reflection()
+        for x in 0..9u64 { for y in 0..9u64 {
+            let dx = (x.to_f32() - 4.0) * 0.34
+            let dy = (y.to_f32() - 4.0) * 0.34
+            let r = dx * dx + dy * dy
+            if r > 2.0 { continue }
+            let k = royale.hell.hash01(41, x, y)
+            cube(mut cubes, s.x + dx, s.y + dy, s.z - 0.17 - 0.06 * k, 0.33, 0.20 + 0.10 * k, 0.05 + 0.04 * k, 0.04, 0.12)
+            if k > 0.45 { cube(mut cubes, s.x + dx, s.y + dy, s.z - 0.52 - 0.3 * k, 0.33, 0.13, 0.03, 0.03, 0.05) }
+        } }
+    }
+    for a in v.darts {
+        if !v.cam.sees(a.x, a.y, a.z, 2.0) { continue }
+        // A rib, point first, and the red it draws through the air.
+        for k in 0..6u64 { let t = k.to_f32() * 0.17; cube(mut cubes, a.x - a.dx * t, a.y - a.dy * t, a.z, 0.10 + 0.02 * a.up, 0.62, 0.52, 0.40, if k == 0 { 1.2 } else { 0.0 }) }
+        light(mut fx, a.x, a.y, a.z, 0.0, 0.55 + 0.2 * a.up, 0.0, 0.0, 0.0, 1.5, 0.12, 0.05, 0.6)
+    }
     for s in v.waves {
         let k = std.f32.min(std.f32.min(s.left / s.all * 3.0, 1.0), 1.0)
         light(mut fx, s.x, s.y, s.z, s.yaw, s.half, 1.1 + 0.5 * s.half, 0.0, 2.0, 3.2, 0.10, 0.05, k)

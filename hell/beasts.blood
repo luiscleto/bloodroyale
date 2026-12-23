@@ -98,8 +98,8 @@ pub fn soul_name(seed: u64, id: u32, souls: u64) -> str {
 }
 
 /// Seconds each act takes. Beasts give the numbers meanings of their own.
-pub fn secs_of(kind: u8, act: u8, scale: f32) -> f32 {
-    if kind == DEMON || act == STUN || act == IDLE || act >= DEATH && act <= MOULT { return act_secs(act, scale) }
+pub fn secs_of(kind: u8, arm: u8, act: u8, scale: f32) -> f32 {
+    if kind == DEMON || act == STUN || act == IDLE || act >= DEATH && act <= MOULT { return act_secs(arm, act, scale) }
     if is_giant(kind) {
         return match act { SWING => 1.5, SLAM => 1.6, SPIT => 1.7, CHARGE => 3.2, LEAP => 10.0, _ => 1.0 }
     }
@@ -404,7 +404,7 @@ fn World.beast_act(mut w: World, i: u64) {
     if s.act == IDLE { return }
     let b = breed(s.kind)
     let giant = is_giant(s.kind)
-    let secs = secs_of(s.kind, s.act, s.scale)
+    let secs = secs_of(s.kind, AXE, s.act, s.scale)
     let bite = bite_of(s.scale) * b.bite
     let me = i.to_u32()
     let (sin, cos) = std.f32.sin_cos(s.body.yaw)

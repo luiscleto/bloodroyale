@@ -101,7 +101,7 @@ priv fn World.steer(mut w: World, i: u64, mut s: Soul) {
         let dx = o.body.x - me.x
         let dy = o.body.y - me.y
         let d = std.f32.max(std.f32.sqrt(dx * dx + dy * dy), 0.01)
-        let reach = reach_of(s.scale) + girth_of(o.scale)
+        let reach = reach_with(s.arm, s.scale) + girth_of(o.scale)
         s.want.yaw = bearing(dy, dx)
         if s.mind.fleeing {
             gx = -dx
@@ -114,8 +114,13 @@ priv fn World.steer(mut w: World, i: u64, mut s: Soul) {
             let lean = if d < reach * 1.4 { 0.75 * s.mind.side } else { 0.12 * s.mind.side }
             gx = dx / d - dy / d * lean
             gy = dy / d + dx / d * lean
-            if d < reach * 0.8 { run = 0.35 }
-            if d < reach { buttons = buttons | B_SWING }
+            if s.arm == BOW && d < 6.0 + 2.5 * s.scale {
+                // An archer gives ground.
+                gx = -gx
+                gy = -gy
+            } else if d < reach * 0.8 { run = 0.35 }
+            // Nobody shoots as fast as they could.
+            if d < reach && (s.arm != BOW || w.dice.roll() < 0.12) { buttons = buttons | B_SWING }
             if d > reach && d < 7.0 + 7.0 * s.scale && w.dice.roll() < 0.05 { buttons = buttons | B_WAVE }
             if d < 2.0 + 2.0 * s.scale && w.dice.roll() < 0.02 { buttons = buttons | B_SLAM }
             if d > reach + 1.0 && d < reach + 7.0 && w.dice.roll() < 0.02 { buttons = buttons | B_DASH }

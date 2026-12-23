@@ -6,21 +6,36 @@ A battle royale in Hell for one player or hundreds, in the browser, written in [
 
 ![A titan with burning wings in a crowd of demons](docs/demo.webp)
 
-You are a small demon with an axe among thousands. Whoever you kill dissolves, and their blood flows into you. You get redder, bigger and stronger. Their dried body crumbles into voxels that stay: after an hour the battlefield is hills of the dead.
+You are a small demon among thousands. Whoever you kill dissolves, and their blood flows into you. You get redder, bigger and stronger. Their dried body crumbles into voxels that stay: after an hour the battlefield is hills of the dead.
 
 Blood buys ranks, and ranks can't be lost except by dying:
 
 | Rank | Blood | What you become |
 |---|---|---|
-| Beast | 0 | an axe and a bad temper |
-| Monster | 6 | horns, spines, an edge on the axe |
-| Devil | 25 | a tail; the axe throws **waves of blood** (right click) |
+| Beast | 0 | a weapon and a bad temper |
+| Monster | 6 | horns, spines, an edge on the weapon |
+| Devil | 25 | a tail; the weapon throws **waves of blood** (right click) |
 | Tyrant | 80 | armour and a crown; you **leap and slam** (E) |
 | Horror | 250 | a mouth in the chest, an aura that burns; a pillar of light tells everyone where you are |
 | Titan | 900 | wings, five waves at once |
 | God | 6,666 | hold the altar for 66 seconds while the sea rises and all of Hell comes for you |
 
 A god ends the world. Their name goes in the arena's Hall of Gods, and a new world begins.
+
+## Who you are
+
+Pick one of six demons, or make your own: weapon, skin, glow, horns and mask. Your browser remembers it. You can change while you are dead or paused, and it counts from your next life. Looks change nothing in a fight. Weapons do:
+
+| Weapon | Three blows in a row | |
+|---|---|---|
+| Axe | cut, backhand, chop | even and quick |
+| Greatsword | two wide sweeps, a long thrust | slow |
+| Warhammer | smash, uppercut, and the ground breaks | slowest; dazes and throws |
+| Halberd | thrust, sweep, and a hook that pulls them in | hurts most at the end of its reach |
+| Spine whip | two lashes, and one that drags them to you | reaches farthest; wounds go on bleeding |
+| Rib bow | an arrow, another, then three | weak, from very far away |
+
+Each also has a blow for when you are in the air. Demons nobody plays carry all six.
 
 ## Beasts
 
@@ -35,7 +50,7 @@ They roam, hunt and fight everyone, and their blood is worth having.
 | Widow | rare | spins webs that hold you |
 | Colossus, Wyrm, Queen | a few in the whole arena | **behemoths**, each with a name, a health bar and its own way of killing you |
 
-New arrivals are born near a nest and away from the strong. Demons and beasts take little notice of you until you hit them or become a Devil, and until then blows hurt you less. Other players are under no such orders.
+New arrivals are born near a nest and away from the strong. Demons and beasts take little notice of you until you hit them or become a Devil, and no more than a few go for one player at a time. Blows hurt players less, above all small ones, and a few quiet seconds heal you. Whoever dies rises with a little of the blood they had. Other players are under no such orders.
 
 A steed grows to fit its rider. It is faster than you are, tramples what is in the way, and Shift makes it charge. Others can kill it under you, which throws you to the ground. Demons ride too.
 
@@ -63,7 +78,7 @@ A room can have a password and a limit on players, and can be left out of the pu
 
 When you die you see the arena through whoever drank you. Click, or press A and D, to watch other players, the strongest demons and the behemoths. Press Space to rise again.
 
-WASD to run, mouse to look, click to swing (keep clicking for a backhand, then a chop; swing in the air to spin), right click for a wave, E to slam, Shift to dash, Space to jump, Q for a relic, R to ride or get off. Five kills in a row send you into a frenzy. Phones and gamepads work too.
+WASD to run, mouse to look, click to swing (keep clicking for the second and third blow; swing in the air to spin), right click for a wave, E to slam, Shift to dash, Space to jump, Q for a relic, R to ride or get off. Your demon turns and steps towards whoever is in front of it. Five kills in a row send you into a frenzy. Phones and gamepads work too. On a phone the view follows whoever you fight, and turns when you run to one side.
 
 Enter opens the chat when others are around. Nothing said is kept. A basic filter stars out foul words, and foul names become Nameless. Whoever owns the arena can throw people out from the menu, and they stay out for ten minutes.
 

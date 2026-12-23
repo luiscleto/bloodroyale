@@ -24,6 +24,8 @@ pub const M_CHAT: u8 = 11
 pub const M_ROOM: u8 = 12
 /// The arena ends in so many seconds, for a new version.
 pub const M_END: u8 = 13
+/// Who looks different from what they were born as: two numbers each.
+pub const M_GUISES: u8 = 14
 
 pub const P_JOIN: u8 = 1
 pub const P_WANT: u8 = 2
@@ -43,6 +45,8 @@ pub const P_THROW: u8 = 8
 pub const P_OWN: u8 = 9
 /// The last tick a page has seen, so that a server can tell how thin its line is.
 pub const P_SEEN: u8 = 10
+/// What to be from the next life on.
+pub const P_GUISE: u8 = 11
 
 /// Bytes a frame should stay under for a player with a good line, and the least worth sending.
 pub const BUDGET: u64 = 3600
@@ -97,12 +101,13 @@ pub struct Viewer {
     names_rev: u32
     hall_rev: u32
     rides_rev: u32
+    guises_rev: u32
     /// How far the sight of a crowded arena is pulled in.
     zoom: f32
 }
 
 pub fn Viewer.new(id: u32) -> Viewer {
-    Viewer { id, eye: id, picked: false, budget: BUDGET, age: 0, cursor: 0, synced: [], told: [], marks: [], spin: 0, tells: id.to_u64() & 65535, names_rev: 0, hall_rev: 0, rides_rev: 0, zoom: 1.0 }
+    Viewer { id, eye: id, picked: false, budget: BUDGET, age: 0, cursor: 0, synced: [], told: [], marks: [], spin: 0, tells: id.to_u64() & 65535, names_rev: 0, hall_rev: 0, rides_rev: 0, guises_rev: 0, zoom: 1.0 }
 }
 
 priv fn open(mut out: std.bytes.Bytes, kind: u8) -> u64 {
@@ -141,6 +146,7 @@ pub fn World.tell(w: World, mut v: Viewer, mut out: std.bytes.Bytes) {
         v.spin = 0
         v.names_rev = w.names_rev.wrapping_sub(1)
         v.rides_rev = w.rides_rev.wrapping_sub(1)
+        v.guises_rev = w.guises_rev.wrapping_sub(1)
         let at = open(mut out, M_HELLO)
         out.push_byte(VERSION)
         out.push_u32_le(v.id)
@@ -150,6 +156,12 @@ pub fn World.tell(w: World, mut v: Viewer, mut out: std.bytes.Bytes) {
         close(mut out, at)
     }
     if v.names_rev != w.names_rev { v.names_rev = w.names_rev; w.tell_names(mut out) }
+    if v.guises_rev != w.guises_rev {
+        v.guises_rev = w.guises_rev
+        let at = open(mut out, M_GUISES)
+        for i in w.dressed { push_id(mut out, i); out.push_u16_le(w.guises[i.to_u64()]) }
+        close(mut out, at)
+    }
     if v.hall_rev != w.hall_rev {
         v.hall_rev = w.hall_rev
         let at = open(mut out, M_HALL)
@@ -233,6 +245,8 @@ pub fn World.listen(mut w: World, mut v: Viewer, packet: [u8]) {
             v.picked = true
             v.eye = if at is .Some(k) { all[(k + (if packet[1] == 0 { n - 1 } else { 1 })) % n] } else { all[0] }
         }
+        P_SEEN => if v.id != NOBODY && packet.len() == 5 { w.lag(v.id, u32_at(packet, 1)) }
+        P_GUISE => if v.id != NOBODY && packet.len() == 3 { w.dress(v.id, u16_at(packet, 1)) }
         P_JOIN => {
             if v.id != NOBODY { return }
             let .Some(name) = hello_of(packet) else { return }
@@ -501,6 +515,7 @@ priv fn World.tell_events(w: World, v: Viewer, mut out: std.bytes.Bytes) {
         let mine = v.id != NOBODY && (e.a == v.id || e.b == v.id)
         let sight: f32 = match e.kind {
             E_HIT | E_CLANG => 45.0
+            E_POUND | E_ARROW => 75.0
             E_DRINK | E_ROT | E_PICK | E_SPLAT | E_BROKEN => 80.0
             E_FIRE | E_MOUNT | E_LOB => 110.0
             E_ROAR => 260.0
@@ -513,7 +528,7 @@ priv fn World.tell_events(w: World, v: Viewer, mut out: std.bytes.Bytes) {
         if is_light(e.kind) { sight = sight * std.f32.max(v.zoom, 0.6) }
         if !mine && d2 > sight * sight { continue }
         // In the thick of it nobody can tell sixty blows from a hundred.
-        if !mine && (e.kind == E_HIT || e.kind == E_DRINK || e.kind == E_ROT) { small += 1; if small > 48 { continue } }
+        if !mine && (e.kind == E_HIT || e.kind == E_DRINK || e.kind == E_ROT || e.kind == E_ARROW) { small += 1; if small > 48 { continue } }
         out.push_byte(e.kind)
         push_id(mut out, e.a)
         push_id(mut out, e.b)

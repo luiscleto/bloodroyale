@@ -125,8 +125,9 @@ test "and so does riding" {
     // Both are drawn, one on top of the other.
     let out: Vec<f32> = Vec.filled(16 * 100, 0.0f32)
     let fx: Vec<f32> = []
+    let by_arm: [u64; 168] = [0; 168]
     p.view.aim(1.0, 800.0, 600.0, 0.016)
-    let counts = p.view.demons(1.0, mut out, mut fx)
+    let counts = p.view.demons(1.0, mut out, mut fx, mut by_arm)
     let steeds: u64 = 0
     for k in 32..36u64 { steeds += counts[k] }
     assert steeds == 1
@@ -174,9 +175,10 @@ test "a lying arena can't break the page" {
         p.view.move_bits(0.016)
         let out: Vec<f32> = Vec.filled(16 * 100, 0.0f32)
         let fx: Vec<f32> = []
+        let by_arm: [u64; 168] = [0; 168]
         let cubes: Vec<f32> = []
         p.view.aim(1.0, 800.0, 600.0, 0.016)
-        let _ = p.view.demons(1.0, mut out, mut fx)
+        let _ = p.view.demons(1.0, mut out, mut fx, mut by_arm)
         p.view.glow(mut fx, mut cubes)
     }
     assert p.view.bits.len() <= MOST_BITS
@@ -343,4 +345,70 @@ test "thumbs get help to hit whoever is near, and only thumbs" {
     p.view.seen[9].x = b.x + 30.0
     p.view.play(0.016, [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0])
     assert p.view.want.yaw == p.view.cam.yaw || p.view.mark == royale.hell.NOBODY
+}
+
+/// Of a thousand blows struck when somebody stood right in front on the page, how many met anybody. Ann looks round
+/// four times a second, and every word takes a tenth of a second each way.
+fn landing(help: f32, seed: u64) -> u64 {
+    let p = meet(2000, 0)
+    let up: Vec<Vec<u8>> = []
+    let down: Vec<Vec<u8>> = []
+    let me = p.eye.id.to_u64()
+    let dice = royale.hell.Dice.new(seed)
+    let ticks: Vec<u32> = []
+    let blows: u64 = 0
+    let met: u64 = 0
+    let was: u8 = 0
+    let had = false
+    let push: f32 = 0.0
+    for t in 0..30u64 * 150 {
+        p.world.step()
+        p.world.souls[me].hp = p.world.souls[me].max_hp()
+        p.world.souls[me].power = std.f32.min(p.world.souls[me].power, 5.0)
+        p.world.souls[me].guard = 0.0
+        if royale.hell.is_blow(p.world.souls[me].act) { for e in p.world.events { if e.kind == royale.hell.E_HIT && e.a == p.eye.id && !had { had = true; met += 1 } } } else { had = false }
+        if p.world.souls[me].act_t < 0.04 { had = false }
+        let out = std.bytes.Bytes.new()
+        if p.world.due() { p.world.tell(mut p.eye, mut out) }
+        down.push(out.view_of().to_vec())
+        if t >= 3 { p.view.heard(down[t - 3]) }
+        p.view.move_all(royale.hell.TICK)
+        let m = p.view.me
+        if t % 8 == 0 {
+            // Goes for whoever is nearest and isn't much bigger.
+            let least: f32 = 40.0
+            for i in 0..p.view.seen.len() {
+                let o = p.view.seen[i]
+                if !o.known || i == me || o.act == 8 || o.act == 9 || o.scale > 2.0 { continue }
+                let d = royale.hell.far(m.body, royale.hell.Body { x: o.x, y: o.y })
+                if d < least { least = d; p.view.cam.yaw = royale.hell.bearing(o.y - m.body.y, o.x - m.body.x) + dice.between(-0.2, 0.2) }
+            }
+        }
+        // Swings only when somebody is within reach, dead ahead.
+        push = 0.0
+        for i in 0..p.view.seen.len() {
+            let o = p.view.seen[i]
+            if !o.known || i == me || o.act == 8 || o.act == 9 { continue }
+            let gap = royale.hell.far(m.body, royale.hell.Body { x: o.x, y: o.y }) - royale.hell.girth_of(o.scale)
+            if gap < 2.35 && std.f32.abs(royale.hell.turn(p.view.cam.yaw, royale.hell.bearing(o.y - m.body.y, o.x - m.body.x))) < 0.6 && std.f32.abs(o.z - m.body.z) < 1.5 { push = 1.0 }
+        }
+        p.view.play(royale.hell.TICK, [0.0, 1.0, 0.0, 0.0, push, 0.0, help])
+        let said = std.bytes.Bytes.new()
+        p.view.act(mut said)
+        up.push(said.view_of().to_vec())
+        ticks.push(p.view.tick)
+        if t >= 3 { p.world.hear(p.eye.id, up[t - 3]); p.world.lag(p.eye.id, ticks[t - 3]) }
+        let a = p.view.me.act
+        if royale.hell.is_blow(a) && (a != was || p.view.me.act_t < 0.001) { blows += 1 }
+        was = a
+    }
+    met * 1000 / std.num.max(blows, 1)
+}
+
+test "a blow at somebody right in front lands" {
+    assert landing(0.0, 5) >= 780
+}
+
+test "and for thumbs too" {
+    assert landing(1.0, 5) >= 740
 }

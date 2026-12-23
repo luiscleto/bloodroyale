@@ -658,3 +658,147 @@ test "somebody who dies rises with a little of what they had" {
     assert w.souls[i].up() && w.souls[i].power > 10.0 && w.souls[i].power < 16.0 && w.souls[i].rank == MONSTER
     assert kept_of(100000.0) < RANK_AT[2]
 }
+
+/// Ann with a weapon on a flat place, and one dull demon `gap` metres in front of her.
+fn pit(arm: u8, gap: f32) -> (World, u64, u64) {
+    let w = World.new(21, 100)
+    let id = w.join("Ann") ?? 0
+    w.dress(id, guise_of(arm, 3, 2, 1, 1))
+    let i = id.to_u64()
+    for _ in 0..40u64 { w.step() }
+    let j: u64 = if i == 7 { 8 } else { 7 }
+    for k in 0..w.souls.len() { if k != i { w.souls[k].life = .Gone; w.souls[k].back = 1000.0 } }
+    // Level ground.
+    let b = w.souls[i].body
+    for y in 0..90u64 { for x in 0..90u64 { let c = column(b.x + (x.to_f32() - 45.0) * VOX, b.y + (y.to_f32() - 45.0) * VOX); w.ground.top[c] = 40; w.ground.base[c] = 40 } }
+    w.souls[i].body = Body { x: b.x, y: b.y, z: 20.0 }
+    w.souls[i].want = Want {}
+    w.souls[i].guard = 0.0
+    w.souls[j] = Soul { life: .Alive, body: Body { x: b.x + gap, y: b.y, z: 20.0 }, hp: 130.0, scale: 1.0 }
+    (move w, i, j)
+}
+
+/// Holds the button for `secs`, with the victim nailed to the spot unless it may move. How much it lost.
+fn fight(mut w: World, i: u64, j: u64, secs: f32, nailed: bool) -> f32 {
+    let at = w.souls[j].body
+    let lost: f32 = 0.0
+    for _ in 0..(secs / TICK).to_u64() {
+        w.souls[i].unheard = 0
+        w.souls[i].held = B_SWING
+        w.souls[i].want.buttons = B_SWING
+        w.souls[i].hp = 130.0
+        w.souls[j].hp = 130.0
+        w.souls[j].want = Want {}
+        w.souls[j].mind.next = 9.0
+        if nailed { w.souls[j].body = at }
+        w.souls[j].act = IDLE
+        w.step()
+        lost += 130.0 - w.souls[j].hp
+    }
+    lost
+}
+
+test "every weapon hurts whoever stands in front, and each has its own reach" {
+    for arm in 0..ARMS {
+        let (w, i, j) = pit(arm, 1.8)
+        assert w.souls[i].arm == arm && arm_of(w.guises[i]) == arm
+        let near = fight(mut w, i, j, 6.0, true)
+        assert near > 150.0 && near < 900.0
+        let (w, i, j) = pit(arm, 5.0)
+        let far = fight(mut w, i, j, 6.0, true)
+        // Only a whip and a bow reach five metres.
+        assert (far > 100.0) == (arm == WHIP || arm == BOW)
+        let (w, i, j) = pit(arm, 18.0)
+        assert (fight(mut w, i, j, 6.0, true) > 100.0) == (arm == BOW)
+        let (w, i, j) = pit(arm, -1.9)
+        // Nobody is hit behind her back.
+        assert fight(mut w, i, j, 1.0, true) < 1.0
+    }
+}
+
+test "a hammer dazes, a whip bleeds and drags closer" {
+    let (w, i, j) = pit(HAMMER, 1.8)
+    let dazed = false
+    for _ in 0..60u64 { w.souls[i].unheard = 0; w.souls[i].held = B_SWING; w.souls[i].want.buttons = B_SWING; w.souls[j].hp = 130.0; w.step(); dazed = dazed || w.souls[j].act == STUN }
+    assert dazed
+    let (w, i, j) = pit(WHIP, 5.5)
+    // Somebody who stands still, which demons don't.
+    w.souls[j].player = true
+    let _ = fight(mut w, i, j, 2.6, false)
+    assert far(w.souls[i].body, w.souls[j].body) < 5.2
+    // The wound goes on without her.
+    w.souls[i].held = 0
+    w.souls[i].want = Want {}
+    for _ in 0..12u64 { w.step() }
+    let hp = w.souls[j].hp
+    for _ in 0..30u64 { w.step() }
+    assert w.souls[j].bleed > 0.0 && w.souls[j].hp < hp
+}
+
+test "arrows stop at hills and at the first body" {
+    let (w, i, j) = pit(BOW, 12.0)
+    let k: u64 = if j == 8 { 9 } else { 8 }
+    w.souls[k] = w.souls[j]
+    w.souls[k].body.x += 3.0
+    let _ = fight(mut w, i, j, 1.4, true)
+    assert w.souls[k].hp > 129.0
+    // A wall between them.
+    let (w, i, j) = pit(BOW, 12.0)
+    let b = w.souls[i].body
+    for y in 0..60u64 { for x in 0..3u64 { let c = column(b.x + 6.0 + x.to_f32() * VOX, b.y + (y.to_f32() - 30.0) * VOX); w.ground.top[c] = 52; w.ground.base[c] = 52 } }
+    assert fight(mut w, i, j, 4.0, true) < 1.0
+}
+
+test "looks survive the wire, and nonsense becomes something that exists" {
+    for g in 0..65535u32 {
+        let s = sane(g.to_u16())
+        assert sane(s) == s && arm_of(s) < ARMS && (s >> 3) & 15 < HIDES && (s >> 10) & 7 < HORN_KINDS && (s >> 13) & 7 < MASKS
+    }
+    let w = World.new(3, 300)
+    let id = w.join("Ann") ?? 0
+    let v = Viewer.new(id)
+    w.listen(mut v, [P_GUISE, (guise_of(BOW, 2, 3, 4, 1) & 255).to_u8(), (guise_of(BOW, 2, 3, 4, 1) >> 8).to_u8()])
+    assert w.guises[id.to_u64()] == guise_of(BOW, 2, 3, 4, 1) && w.dressed.len() == 1 && w.dressed[0] == id
+    // Later wishes wait for the next life.
+    for _ in 0..60u64 { w.step() }
+    w.dress(id, guise_of(WHIP, 0, 0, 0, 0))
+    assert w.souls[id.to_u64()].arm == BOW
+    w.kill(id.to_u64(), NOBODY)
+    for _ in 0..120u64 { w.step() }
+    w.call(id)
+    for _ in 0..60u64 { w.step() }
+    assert w.souls[id.to_u64()].arm == WHIP
+    // Who leaves is a demon like any other, and looks like one from its next life on.
+    w.leave(id)
+    w.kill(id.to_u64(), NOBODY)
+    for _ in 0..900u64 { w.step(); if w.souls[id.to_u64()].life == Life.Alive { break } }
+    assert w.guises[id.to_u64()] == born_as(w.ground.seed, id) && w.dressed.len() == 0
+}
+
+test "a blow counts where its owner saw somebody, but nobody sees further back than a quarter of a second" {
+    for late in [0u32, 5, 200] {
+        // Out of reach and gone, `ago` ticks before the blow.
+        let hit: [bool; 2] = [false; 2]
+        for (k, ago) in [(0u64, 3u64), (1u64, 12u64)] {
+            let (w, i, j) = pit(AXE, 2.0)
+            w.souls[j].player = true
+            let b = w.souls[j].body
+            let land = (0.4 * act_secs(AXE, SWING, 1.0) / TICK).to_u64() + 1
+            for _ in 0..PAST + 2 { w.souls[j].body = b; w.souls[i].unheard = 0; w.step() }
+            // The second one is gone before the blow even begins.
+            if k == 1 { for _ in 0..PAST { w.souls[j].body = b; w.souls[j].body.x += 3.0; w.souls[i].unheard = 0; w.step() } }
+            w.souls[i].begin(SWING)
+            for t in 0..land + 9 {
+                w.souls[i].unheard = 0
+                w.souls[i].late = std.num.min(late, 255).to_u8()
+                w.souls[j].body = b
+                w.souls[j].guard = 0.0
+                if t + ago >= land { w.souls[j].body.x += 3.0 }
+                w.step()
+                for e in w.events { if e.kind == E_HIT && e.a == i.to_u32() { hit[k] = true } }
+            }
+        }
+        if late == 0 { assert !hit[0] } else { assert hit[0] }
+        assert !hit[1]
+    }
+}
