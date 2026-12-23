@@ -114,9 +114,18 @@ A server is also a meeting place (`host/rooms.blood`, `docs/rooms.js`). Lines of
 
 Then the two talk directly, over one ordered, reliable data channel that carries the same packets and frames as a
 WebSocket. The meeting place can go away without ending a game. A code is a hash of a secret only the host has, so the host can
-take it back after a broken line and nobody else can. The password never reaches the meeting place: the host checks it.
+take it back after a broken line and nobody else can: another secret with the same code is refused, also for ten minutes after
+the host is gone. The password never reaches the meeting place: the host checks it.
 
 There is no relay for networks that refuse direct connections, because a relay would carry the whole game.
+
+## Whom to believe
+
+The arena works everything out by itself, and believes a player only about what they want, who they want to be, and how old the
+arena is that they see. The page believes an arena no more: numbers are held in bounds where they are read (`view/view.blood`),
+words are shown as one plain line (`docs/guard.js`), and the browser is told to run nothing but the page's own files
+(`PAGE_RULES` in `host/http.blood`, and the same in `docs/index.html`). An arena's address is a stranger's as soon as somebody
+sends a link.
 
 ## The contract between `hell` and whoever runs it
 
