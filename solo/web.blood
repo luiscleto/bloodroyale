@@ -1,0 +1,94 @@
+/// What the page's arena worker calls.
+namespace royale.solo
+
+struct Solo {
+    world: royale.hell.World
+    eye: royale.hell.Viewer
+    hall: royale.hell.Hall
+    playing: bool
+    said: std.bytes.Bytes
+}
+
+/// Opens a world and lets it fight a while, so that nobody arrives before the war does.
+@export("solo_open")
+pub fn solo_open(seed: u64, souls: u32, hall: [u8]) -> u64 {
+    let world = royale.hell.World.new(seed, souls.to_u64())
+    let gods = royale.hell.Hall.decode(std.bytes.to_str(hall) ?? "")
+    world.show_hall(gods.clone())
+    for _ in 0..1500u64 { world.step() }
+    let id: u32 = if world.board[0] == royale.hell.NOBODY { 0 } else { world.board[0] }
+    let eye = royale.hell.Viewer.new(id)
+    eye.budget = 0
+    std.hot.box_new<Solo>(Solo { world: move world, eye: move eye, hall: move gods, playing: false, said: std.bytes.Bytes.new() })
+}
+
+/// Until somebody joins, the page watches the strongest demon there is.
+@export("solo_watch")
+pub fn solo_watch(handle: u64) {
+    let .Some(s) = std.hot.try_box_take<Solo>(handle) else { return }
+    defer { std.hot.box_put<Solo>(handle, move s) }
+    if s.playing { s.world.leave(s.eye.id); s.playing = false }
+    if s.world.board[0] == royale.hell.NOBODY { return }
+    s.eye = royale.hell.Viewer.new(s.world.board[0])
+    s.eye.budget = 0
+}
+
+@export("solo_hear")
+pub fn solo_hear(handle: u64, packet: [u8]) {
+    let .Some(s) = std.hot.try_box_take<Solo>(handle) else { return }
+    defer { std.hot.box_put<Solo>(handle, move s) }
+    if s.playing { s.world.hear(s.eye.id, packet); return }
+    let .Some(name) = royale.hell.hello_of(packet) else { return }
+    let .Some(id) = s.world.join(name) else { return }
+    s.playing = true
+    s.eye = royale.hell.Viewer.new(id)
+    s.eye.budget = 0
+}
+
+/// One tick. Returns how long the frame for the page is, or 0 when there is none this time.
+@export("solo_step")
+pub fn solo_step(handle: u64, when: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Solo>(handle) else { return 0 }
+    defer { std.hot.box_put<Solo>(handle, move s) }
+    s.world.step()
+    if s.world.ascent() is .Some(a) {
+        s.hall.add(a, when)
+        s.world.show_hall(s.hall.clone())
+    }
+    if !s.world.due() { return 0 }
+    s.said = std.bytes.Bytes.new()
+    s.world.tell(mut s.eye, mut s.said)
+    s.said.len().to_u32()
+}
+
+@export("solo_said")
+pub fn solo_said(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Solo>(handle) else { return 0 }
+    defer { std.hot.box_put<Solo>(handle, move s) }
+    copy(s.said.view_of(), mut out)
+}
+
+/// The Hall, for the browser to keep.
+@export("solo_hall")
+pub fn solo_hall(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Solo>(handle) else { return 0 }
+    defer { std.hot.box_put<Solo>(handle, move s) }
+    let text = s.hall.encode()
+    let b: [u8] = std.bytes.of_str(text).view_of()
+    copy(b, mut out)
+}
+
+/// Puts the player's blood at `power`, to look at what that is like.
+@export("solo_bless")
+pub fn solo_bless(handle: u64, power: f32) {
+    let .Some(s) = std.hot.try_box_take<Solo>(handle) else { return }
+    defer { std.hot.box_put<Solo>(handle, move s) }
+    let i = s.eye.id.to_u64()
+    s.world.souls[i].power = power
+}
+
+priv fn copy(from: [u8], mut to: [u8]) -> u32 {
+    let n = std.num.min(from.len(), to.len())
+    for k in 0..n { to[k] = from[k] }
+    n.to_u32()
+}

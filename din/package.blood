@@ -1,0 +1,5 @@
+Package {
+    name: "royale.din"
+    caps: []
+    ffi: Ffi { symbols: ["din_*"] }
+}

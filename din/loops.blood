@@ -1,0 +1,406 @@
+/// The five seamless loops: drone, drums, drums2, rite, tide.
+namespace royale.din
+
+/// 0: Hell's air — 12 s loop, low beating harmonics, hell wind, distant damned moans.
+priv fn make_drone() -> Vec<f32> {
+    let n: u64 = 12 * RATE
+    let fade: u64 = RATE
+    let total = n + fade
+    let out: Vec<f32> = Vec.filled(total, 0.0f32)
+    let d = dice_new(101)
+
+    let f_wind = svf_new(180.0f32, 1.6f32)
+    let f_air = svf_new(680.0f32, 0.9f32)
+    let f_m1a = svf_new(380.0f32, 4.5f32)
+    let f_m1b = svf_new(820.0f32, 5.0f32)
+    let f_m2a = svf_new(460.0f32, 4.5f32)
+    let f_m2b = svf_new(980.0f32, 5.0f32)
+
+    // Phase accumulators quantized to multiples of 1/12 Hz so every tone completes whole cycles in 12 s.
+    let ps1: f32 = 0.0; let ps2: f32 = 0.0
+    let ph2a: f32 = 0.0; let ph2b: f32 = 0.0
+    let ph3: f32 = 0.0; let ph4: f32 = 0.0
+    let pt1: f32 = 0.0; let pt2: f32 = 0.0; let peb: f32 = 0.0
+    let pl1: f32 = 0.0; let pl2: f32 = 0.25; let pl3: f32 = 0.1
+    let pv1: f32 = 0.0; let pv2: f32 = 0.0
+    let pm1: f32 = 0.0; let pm2: f32 = 0.0
+    let lp_rumble: f32 = 0.0
+
+    let inv12 = 1.0f32 / (12.0f32 * SR)
+    let d_s1 = 441.0f32 * inv12
+    let d_s2 = 444.0f32 * inv12
+    let d_h2a = 882.0f32 * inv12
+    let d_h2b = 886.0f32 * inv12
+    let d_h3 = 1323.0f32 * inv12
+    let d_h4 = 1764.0f32 * inv12
+    let d_t1 = 621.0f32 * inv12
+    let d_t2 = 624.0f32 * inv12
+    let d_eb = 933.0f32 * inv12
+    let d_l1 = inv12
+    let d_l2 = 2.0f32 * inv12
+    let d_l3 = 3.0f32 * inv12
+    let d_v1 = 48.0f32 * inv12
+    let d_v2 = 54.0f32 * inv12
+
+    for i in 0..total {
+        pl1 = step_ph(pl1, d_l1)
+        pl2 = step_ph(pl2, d_l2)
+        pl3 = step_ph(pl3, d_l3)
+        pv1 = step_ph(pv1, d_v1)
+        pv2 = step_ph(pv2, d_v2)
+
+        let sw1 = 0.55f32 + 0.45f32 * wave01(pl1)
+        let sw2 = 0.5f32 + 0.5f32 * wave01(pl2)
+        let sw3 = 0.5f32 + 0.5f32 * wave01(pl3)
+
+        ps1 = step_ph(ps1, d_s1)
+        ps2 = step_ph(ps2, d_s2)
+        ph2a = step_ph(ph2a, d_h2a)
+        ph2b = step_ph(ph2b, d_h2b)
+        ph3 = step_ph(ph3, d_h3)
+        ph4 = step_ph(ph4, d_h4)
+        pt1 = step_ph(pt1, d_t1)
+        pt2 = step_ph(pt2, d_t2)
+        peb = step_ph(peb, d_eb)
+
+        // Sub D1 (36.75/37.0 Hz) + strong 110/147 Hz overtones so phone speakers carry Hell's weight.
+        let sub = wave01(ps1) * 0.36f32
+            + wave01(ps2) * 0.34f32
+            + wave01(ph2a) * 0.22f32
+            + wave01(ph2b) * 0.16f32 * sw2
+            + wave01(ph3) * 0.24f32 * (0.65f32 + 0.35f32 * sw1)
+            + wave01(ph4) * 0.17f32 * (0.5f32 + 0.5f32 * sw2)
+        // Tritone Ab1 & Phrygian Eb2 unease.
+        let dread = wave01(pt1) * 0.11f32 * sw2
+            + wave01(pt2) * 0.10f32 * sw2
+            + wave01(peb) * 0.12f32 * (1.0f32 - 0.5f32 * sw1)
+        let body = warm(sub + dread, 1.85f32, 0.22f32)
+
+        // Distant vocal moans rising and falling across the 12 s cycle.
+        let p_m1w = if pl1 >= 0.08f32 { pl1 - 0.08f32 } else { pl1 + 0.92f32 }
+        let p_m2w = if pl1 < 0.58f32 { pl1 + 0.42f32 } else { pl1 - 0.58f32 }
+        let m1_env = std.f32.max(0.0f32, wave01(p_m1w))
+        let m1_env2 = m1_env * m1_env
+        let m2_env = std.f32.max(0.0f32, wave01(p_m2w))
+        let m2_env2 = m2_env * m2_env
+        let m1_f = 138.0f32 - 16.0f32 * sw1 + 2.0f32 * wave01(pv1)
+        let m2_f = 184.0f32 - 22.0f32 * sw2 + 2.5f32 * wave01(pv2)
+        pm1 = step_ph(pm1, m1_f * INV_SR)
+        pm2 = step_ph(pm2, m2_f * INV_SR)
+        let nz = dice_noise(mut d)
+        let v1 = saw01(pm1) * m1_env2 + nz * 0.00001f32
+        let v2 = saw01(pm2) * m2_env2 + nz * 0.00001f32
+        let moan = (svf_bp(mut f_m1a, v1) * 1.15f32 + svf_bp(mut f_m1b, v1) * 0.65f32) * 0.24f32
+            + (svf_bp(mut f_m2a, v2) * 0.95f32 + svf_bp(mut f_m2b, v2) * 0.58f32) * 0.20f32
+
+        if (i & 31) == 0 {
+            svf_set(mut f_wind, 140.0f32 + 220.0f32 * sw3, 1.8f32)
+            svf_set(mut f_air, 520.0f32 + 460.0f32 * (1.0f32 - sw2), 1.1f32)
+        }
+        lp_rumble += (nz - lp_rumble) * 0.03f32
+        let wind = svf_bp(mut f_wind, nz) * 0.30f32 + svf_bp(mut f_air, nz) * 0.11f32 + lp_rumble * 0.34f32
+
+        out[i] = sat(body * 0.85f32 + moan + wind)
+    }
+
+    join_loop(mut out, fade)
+    add_reverb(mut out, 0.28f32, 0.72f32, 0.52f32, true)
+    finish_loop(mut out, 0.72f32)
+    out
+}
+
+/// 1: War drums — 8 s loop, 4 bars at 120 bpm, slow and colossal.
+priv fn make_drums() -> Vec<f32> {
+    let n: u64 = 8 * RATE
+    let out: Vec<f32> = Vec.filled(n, 0.0f32)
+    let beat: u64 = RATE / 2 // 16000 samples = 0.5 s at 120 bpm
+
+    // Colossal war bass drums on heavy march beats (8th-note grid).
+    let boom_steps: [u64; 10] = [0, 4, 8, 12, 16, 20, 24, 27, 28, 30]
+    let boom_vels: [f32; 10] = [1.0, 0.82, 0.94, 0.80, 0.98, 0.84, 0.95, 0.62, 0.92, 0.72]
+    for k in 0..10u64 {
+        let pos = boom_steps[k] * (beat / 2)
+        add_drum(mut out, pos, 0.85f32, 138.0f32, 41.0f32, 16.0f32, 4.2f32, boom_vels[k] * 0.95f32, 0.55f32, 200 + k, true)
+    }
+
+    // Deep war toms answering in the gaps + heavy bar-4 turnaround.
+    let tom_steps: [u64; 9] = [3, 6, 11, 14, 19, 22, 26, 29, 31]
+    let tom_vels: [f32; 9] = [0.55, 0.78, 0.58, 0.82, 0.56, 0.76, 0.52, 0.72, 0.88]
+    for k in 0..9u64 {
+        let pos = tom_steps[k] * (beat / 2)
+        let lo = if k % 2 == 0 { 76.0f32 } else { 64.0f32 }
+        add_drum(mut out, pos, 0.55f32, lo + 105.0f32, lo, 22.0f32, 6.8f32, tom_vels[k] * 0.62f32, 0.70f32, 300 + k, true)
+    }
+
+    // Iron chain / heavy anvil clank on beats 2, 6, 10, 14.
+    for bar in 0..4u64 {
+        let pos = (bar * 4 + 2) * beat
+        let d = dice_new(400 + bar)
+        let f1 = svf_new(920.0f32, 5.5f32)
+        let f2 = svf_new(2180.0f32, 4.0f32)
+        let env: f32 = 1.0
+        let dec = decay_k(11.0f32)
+        let ph1: f32 = 0.0
+        let ph2: f32 = 0.0
+        let len: u64 = 12000
+        for i in 0..len {
+            let att = if i < 20 { i.to_f32() / 20.0f32 } else { 1.0f32 }
+            let nz = dice_noise(mut d)
+            ph1 = step_ph(ph1, 465.0f32 * INV_SR)
+            ph2 = step_ph(ph2, 742.0f32 * INV_SR)
+            let metal = (svf_bp(mut f1, nz) * 0.9f32 + svf_bp(mut f2, nz) * 0.7f32 + (wave01(ph1) + wave01(ph2)) * 0.35f32) * env * att * 0.24f32
+            let idx = (pos + i) % n
+            out[idx] = out[idx] + metal
+            env *= dec
+        }
+    }
+
+    add_reverb(mut out, 0.38f32, 0.70f32, 0.48f32, true)
+    for i in 0..n { out[i] = sat(out[i] * 1.15f32) }
+    finish_loop(mut out, 0.86f32)
+    out
+}
+
+/// 2: Frantic war drums — 8 s loop, 4 bars at 120 bpm, layered over `drums` when combat heats up.
+priv fn make_drums2() -> Vec<f32> {
+    let n: u64 = 8 * RATE
+    let out: Vec<f32> = Vec.filled(n, 0.0f32)
+    let step16: u64 = RATE / 8 // 4000 samples = 1/16th note at 120 bpm (64 steps total)
+
+    // Relentless 16th-note bone-shaker / iron-rattle pulse with aggressive accents.
+    for s in 0..64u64 {
+        let pos = s * step16
+        let accent = if s % 4 == 2 { 1.0f32 } else if s % 2 == 1 { 0.62f32 } else { 0.45f32 }
+        let ramp = 0.85f32 + 0.30f32 * (s.to_f32() / 64.0f32)
+        let d = dice_new(500 + s)
+        let f_hi = svf_new(3200.0f32 + (s % 4).to_f32() * 450.0f32, 2.2f32)
+        let env: f32 = 1.0
+        let dec = decay_k(34.0f32)
+        for i in 0..3200u64 {
+            let att = if i < 16 { i.to_f32() / 16.0f32 } else { 1.0f32 }
+            let idx = (pos + i) % n
+            out[idx] = out[idx] + svf_bp(mut f_hi, dice_noise(mut d)) * env * att * accent * ramp * 0.24f32
+            env *= dec
+        }
+    }
+
+    // Frantic tribal mid/high toms driving 8th and syncopated 16th rolls, exploding in bar 4.
+    for s in 0..64u64 {
+        let bar = s / 16
+        let sub = s % 16
+        let hit_vel: f32 = if bar == 3 && sub >= 8 {
+            0.70f32 + 0.35f32 * ((sub - 8).to_f32() / 8.0f32)
+        } else if sub == 0 || sub == 3 || sub == 6 || sub == 8 || sub == 10 || sub == 13 || sub == 14 {
+            if sub == 6 || sub == 14 { 0.88f32 } else { 0.66f32 }
+        } else if bar == 1 && (sub == 11 || sub == 15) {
+            0.78f32
+        } else {
+            0.0f32
+        }
+        if hit_vel > 0.0f32 {
+            let lo = if sub % 3 == 0 { 118.0f32 } else if sub % 3 == 1 { 152.0f32 } else { 188.0f32 }
+            add_drum(mut out, s * step16, 0.26f32, lo + 135.0f32, lo, 32.0f32, 12.5f32, hit_vel * 0.62f32, 0.85f32, 700 + s, true)
+        }
+    }
+
+    // Sharp war-snare / shield cracks on offbeats & double-time hits.
+    for s in 0..64u64 {
+        let sub = s % 16
+        let bar = s / 16
+        let crack = sub == 4 || sub == 12 || (bar >= 2 && (sub == 7 || sub == 15)) || (bar == 3 && (sub == 10 || sub == 14))
+        if crack {
+            let pos = s * step16
+            let d = dice_new(900 + s)
+            let f_sn = svf_new(1750.0f32, 1.3f32)
+            let f_br = svf_new(4100.0f32, 1.8f32)
+            let env: f32 = 1.0
+            let dec = decay_k(19.0f32)
+            let p_env: f32 = 1.0
+            let p_dec = decay_k(40.0f32)
+            let ph: f32 = 0.0
+            for i in 0..6400u64 {
+                let att = if i < 16 { i.to_f32() / 16.0f32 } else { 1.0f32 }
+                let nz = dice_noise(mut d)
+                ph = step_ph(ph, (215.0f32 + 120.0f32 * p_env) * INV_SR)
+                let v = (svf_bp(mut f_sn, nz) * 1.1f32 + svf_bp(mut f_br, nz) * 0.7f32 + wave01(ph) * 0.55f32) * env * att * 0.52f32
+                let idx = (pos + i) % n
+                out[idx] = out[idx] + v
+                env *= dec
+                p_env *= p_dec
+            }
+        }
+    }
+
+    // Pre-warmed 75 Hz high-pass so `drums2` stacks cleanly over `drums`'s sub.
+    let lp: f32 = 0.0
+    let c = lp_coeff(75.0f32)
+    for i in (n - 4000)..n { lp += (out[i] - lp) * c }
+    for i in 0..n {
+        lp += (out[i] - lp) * c
+        out[i] = out[i] - lp
+    }
+
+    add_reverb(mut out, 0.28f32, 0.62f32, 0.42f32, true)
+    for i in 0..n { out[i] = sat(out[i] * 1.2f32) }
+    finish_loop(mut out, 0.82f32)
+    out
+}
+
+/// 16: The ritual — 8 s loop, 4 bars at 120 bpm, low choir of men singing dark Phrygian liturgy.
+priv fn make_rite() -> Vec<f32> {
+    let n: u64 = 8 * RATE
+    let fade: u64 = 8192
+    let out: Vec<f32> = Vec.filled(n + fade, 0.0f32)
+    let bar_len: u64 = 2 * RATE
+    let d = dice_new(1616)
+
+    // 4-bar D Phrygian choral progression: Dm -> Eb -> Cm -> A (dominant back to Dm).
+    let c0: [f32; 4] = [73.5, 77.75, 65.5, 55.0]
+    let c1: [f32; 4] = [110.25, 116.5, 98.0, 110.0]
+    let c2: [f32; 4] = [147.0, 155.5, 130.75, 138.5]
+    let c3: [f32; 4] = [174.5, 196.0, 155.5, 165.0]
+
+    // 8 detuned singers (2 per chord tone) + low bass-chanter anchor.
+    let p0a: f32 = 0.0; let p0b: f32 = 0.37
+    let p1a: f32 = 0.13; let p1b: f32 = 0.61
+    let p2a: f32 = 0.29; let p2b: f32 = 0.73
+    let p3a: f32 = 0.41; let p3b: f32 = 0.89
+    let p_bass: f32 = 0.0
+    let pv1: f32 = 0.0; let pv2: f32 = 0.3
+
+    let f1 = svf_new(380.0f32, 4.2f32)
+    let f2 = svf_new(820.0f32, 4.8f32)
+    let f3 = svf_new(2350.0f32, 5.5f32)
+    let f_chest = svf_new(210.0f32, 0.85f32)
+
+    let fr0 = c0[3]; let fr1 = c1[3]; let fr2 = c2[3]; let fr3 = c3[3]
+    let inv_bar = 1.0f32 / bar_len.to_f32()
+    let d_v1 = 5.0f32 * INV_SR
+    let d_v2 = 5.5f32 * INV_SR
+
+    // Pre-roll 0.5 s from bar 4, then render n + fade so join_loop removes any phase seam.
+    let pre: u64 = RATE / 2
+    let total = pre + n + fade
+    for step in 0..total {
+        let i = if step < pre { n - pre + step } else { (step - pre) % n }
+        let bar = i / bar_len
+        let b_u = (i % bar_len).to_f32() * inv_bar
+
+        let gl = 0.0028f32
+        fr0 += (c0[bar] - fr0) * gl
+        fr1 += (c1[bar] - fr1) * gl
+        fr2 += (c2[bar] - fr2) * gl
+        fr3 += (c3[bar] - fr3) * gl
+
+        pv1 = step_ph(pv1, d_v1)
+        pv2 = step_ph(pv2, d_v2)
+        let vib1 = 1.0f32 + 0.0055f32 * wave01(pv1)
+        let vib2 = 1.0f32 + 0.0050f32 * wave01(pv2)
+
+        p0a = step_ph(p0a, fr0 * 0.996f32 * vib1 * INV_SR)
+        p0b = step_ph(p0b, fr0 * 1.004f32 * vib2 * INV_SR)
+        p1a = step_ph(p1a, fr1 * 0.995f32 * vib2 * INV_SR)
+        p1b = step_ph(p1b, fr1 * 1.005f32 * vib1 * INV_SR)
+        p2a = step_ph(p2a, fr2 * 0.996f32 * vib1 * INV_SR)
+        p2b = step_ph(p2b, fr2 * 1.004f32 * vib2 * INV_SR)
+        p3a = step_ph(p3a, fr3 * 0.995f32 * vib2 * INV_SR)
+        p3b = step_ph(p3b, fr3 * 1.005f32 * vib1 * INV_SR)
+        p_bass = step_ph(p_bass, fr0 * INV_SR)
+
+        let voices = (saw01(p0a) + saw01(p0b)) * 0.32f32
+            + (saw01(p1a) + saw01(p1b)) * 0.26f32
+            + (saw01(p2a) + saw01(p2b)) * 0.22f32
+            + (saw01(p3a) + saw01(p3b)) * 0.18f32
+            + dice_noise(mut d) * 0.06f32
+
+        // Rhythmic chant swell + vowel morph per bar ("OO" -> "OH" -> "AH" -> "OO") locked to 120 bpm.
+        let pulse = 0.62f32 + 0.38f32 * (0.5f32 - 0.5f32 * wave(b_u * 2.0f32 + 0.25f32))
+        let vow = 0.5f32 - 0.5f32 * wave(b_u + 0.25f32)
+        if (i & 31) == 0 {
+            svf_set(mut f1, 310.0f32 + 290.0f32 * vow, 4.0f32)
+            svf_set(mut f2, 720.0f32 + 440.0f32 * vow, 4.6f32)
+            svf_set(mut f3, 2250.0f32 + 340.0f32 * vow, 5.2f32)
+        }
+        let form = svf_bp(mut f1, voices) * 1.25f32
+            + svf_bp(mut f2, voices) * 0.88f32
+            + svf_bp(mut f3, voices) * 0.32f32
+            + svf_lp(mut f_chest, voices) * 0.62f32
+            + wave01(p_bass) * 0.28f32
+        if step >= pre {
+            out[step - pre] = warm(form * pulse, 1.45f32, 0.14f32)
+        }
+    }
+
+    join_loop(mut out, fade)
+    add_reverb(mut out, 0.48f32, 0.78f32, 0.48f32, true)
+    finish_loop(mut out, 0.82f32)
+    out
+}
+
+/// 20: Thick blood washing in — 6 s loop, heavy viscous surges and wet sloshing.
+priv fn make_tide() -> Vec<f32> {
+    let n: u64 = 6 * RATE
+    let fade: u64 = RATE
+    let total = n + fade
+    let out: Vec<f32> = Vec.filled(total, 0.0f32)
+    let d = dice_new(2020)
+
+    let f_body = svf_new(220.0f32, 0.9f32)
+    let f_slop = svf_new(650.0f32, 2.4f32)
+    let f_froth = svf_new(1400.0f32, 1.5f32)
+    let lp1: f32 = 0.0
+    let lp2: f32 = 0.0
+    let p1: f32 = 0.25; let p2: f32 = 0.15; let p3: f32 = 0.0; let p9: f32 = 0.0
+    let inv6 = 1.0f32 / (6.0f32 * SR)
+
+    for i in 0..total {
+        p1 = step_ph(p1, inv6)
+        p2 = step_ph(p2, 2.0f32 * inv6)
+        p3 = step_ph(p3, 3.0f32 * inv6)
+        p9 = step_ph(p9, 9.0f32 * inv6)
+
+        let w1 = 0.5f32 - 0.5f32 * wave01(p1)
+        let w2 = 0.5f32 - 0.5f32 * wave01(p2)
+        let surge = 0.25f32 + 0.55f32 * (w1 * w1) + 0.22f32 * w2
+        let churn = 0.55f32 + 0.45f32 * wave(p9 + 0.4f32 * wave01(p3))
+
+        if (i & 31) == 0 {
+            svf_set(mut f_body, 110.0f32 + 340.0f32 * surge, 1.0f32)
+            svf_set(mut f_slop, 340.0f32 + 780.0f32 * surge * churn, 2.6f32)
+            svf_set(mut f_froth, 1100.0f32 + 1300.0f32 * surge, 1.4f32)
+        }
+
+        let nz = dice_noise(mut d)
+        let c = 0.018f32 + 0.045f32 * surge
+        lp1 += (nz - lp1) * c
+        lp2 += (lp1 - lp2) * 0.09f32
+
+        let thick = svf_lp(mut f_body, nz) * (0.45f32 + 0.55f32 * surge) + lp2 * 2.2f32
+        let slop = svf_bp(mut f_slop, nz) * surge * churn * 0.55f32
+        let edge = svf_bp(mut f_froth, nz) * (surge * surge) * 0.18f32
+        out[i] = sat(thick * 0.72f32 + slop + edge)
+    }
+
+    // Scatter thick viscous bubble-glugs inside the surges.
+    let db = dice_new(2099)
+    for k in 0..14u64 {
+        let start = (dice_roll(mut db) * (n - 3200).to_f32()).to_u64()
+        let f0 = dice_between(mut db, 180.0f32, 420.0f32)
+        let len: u64 = 1600
+        let ph: f32 = 0.0
+        let env: f32 = 1.0
+        let dec = decay_k(24.0f32)
+        for j in 0..len {
+            let frac = j.to_f32() / len.to_f32()
+            let att = if j < 80 { j.to_f32() / 80.0f32 } else { 1.0f32 }
+            ph = step_ph(ph, (f0 + f0 * 1.4f32 * frac) * INV_SR)
+            let pos = (start + j) % n
+            out[pos] = out[pos] + wave01(ph) * env * att * 0.14f32
+            env *= dec
+        }
+    }
+
+    join_loop(mut out, fade)
+    finish_loop(mut out, 0.74f32)
+    out
+}

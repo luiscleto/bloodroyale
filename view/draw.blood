@@ -1,0 +1,465 @@
+/// One frame: moves what is seen, then lists what to draw.
+namespace royale.view
+
+@derive(Copy)
+struct Camera {
+    x: f32 = 256.0, y: f32 = 256.0, z: f32 = 60.0
+    yaw: f32 = 0.0, pitch: f32 = -0.22
+    far: f32 = 1.0
+    /// The height it looks from and how fast that changes, how far back it is, and how far it is
+    /// lifted over what is under it. All of them follow slowly: the ground is steps and corpses.
+    level: f32 = 0.0, rising: f32 = 0.0, back: f32 = 0.0, lift: f32 = 0.0
+    /// Where the player's feet are drawn.
+    feet: f32 = 0.0
+    /// Right, up and forward.
+    r: [f32; 3] = [0.0; 3], u: [f32; 3] = [0.0; 3], f: [f32; 3] = [0.0; 3]
+    /// Half the picture's width and height, a metre away.
+    tx: f32 = 1.0, ty: f32 = 0.6
+}
+
+/// Where the page wants each list, and what it is told besides.
+const SOUL_FLOATS: u64 = 16
+const CUBE_FLOATS: u64 = 8
+const FX_FLOATS: u64 = 12
+
+const SUN: [f32; 3] = [0.5298, -0.3885, 0.7539]
+
+fn View.play(mut v: View, dt: f32, stick: [f32]) {
+    v.clock += dt
+    // stick: move right, move forward, turn, look up, buttons, zoom
+    v.cam.yaw = std.f32.rem_euclid(v.cam.yaw - stick[2], std.f32.TAU)
+    v.cam.pitch = std.f32.clamp(v.cam.pitch + stick[3], -1.25, 0.55)
+    v.cam.far = std.f32.clamp(v.cam.far * (1.0 + stick[5]), 0.6, 2.0)
+    let (sin, cos) = std.f32.sin_cos(v.cam.yaw)
+    let mx = cos * stick[1] + sin * stick[0]
+    let my = sin * stick[1] - cos * stick[0]
+    let long = std.f32.max(std.f32.sqrt(mx * mx + my * my), 1.0)
+    let buttons = std.f32.clamp(stick[4], 0.0, 255.0).to_u8()
+    v.pressed = v.pressed | buttons
+    let throw = 5.0 + 29.0 * std.f32.clamp((v.cam.pitch + 0.9) / 1.0, 0.0, 1.0)
+    v.want = royale.hell.Want { mx: mx / long, my: my / long, yaw: v.cam.yaw, far: throw, buttons }
+}
+
+/// One step of the player's own body, thirty times a second, and the packet that says so.
+fn View.act(mut v: View, mut out: std.bytes.Bytes) {
+    let want = v.want
+    want.buttons = want.buttons | v.pressed
+    v.pressed = 0
+    v.seq = v.seq.wrapping_add(1)
+    // What is predicted is what the arena will read, rounding and all.
+    let at = out.len()
+    royale.hell.write_want(want, v.seq, mut out)
+    want = royale.hell.read_want(out.view_of()[at..out.len()])
+    v.sent[v.seq.to_u64() & 63] = Sent { seq: v.seq, want }
+    let m = v.me
+    m.before = m.body
+    if m.life == 2 {
+        if m.act == royale.hell.IDLE {
+            if want.buttons & royale.hell.B_SWING != 0 { m.act = royale.hell.SWING; m.act_t = 0.0; v.cue(3, 0.55, 0.0, 1.35 / std.f32.sqrt(m.scale)) }
+        }
+        if want.buttons & royale.hell.B_JUMP != 0 && !m.body.air && m.act != royale.hell.LEAP { m.body.vz = royale.hell.leap_of(m.scale); m.body.air = true }
+        royale.hell.step_body(mut m.body, want, v.ground.top, m.scale, if m.frenzy > 0.0 { 1.3 } else { 1.0 }, m.act, royale.hell.TICK)
+    }
+    v.me = m
+}
+
+fn View.move_all(mut v: View, dt: f32) {
+    for i in 0..v.seen.len() {
+        if !v.seen[i].known { continue }
+        let s = v.seen[i]
+        s.age += dt
+        if s.age > 2.4 { v.seen[i].known = false; continue }
+        s.act_t += dt
+        if s.act != 8 && s.act != 9 && s.act_t > royale.hell.act_secs(s.act, s.scale) + 0.1 { s.act = royale.hell.IDLE }
+        // Goes where it was heading for a moment after it was last heard of.
+        let ahead = std.f32.min(s.age, 0.45)
+        let gx = s.tx + s.vx * ahead
+        let gy = s.ty + s.vy * ahead
+        let gz = s.tz + s.vz * std.f32.min(ahead, 0.1)
+        let k = 1.0 - std.f32.exp(-13.0 * dt)
+        let ox = s.x
+        let oy = s.y
+        s.x += (gx - s.x) * k
+        s.y += (gy - s.y) * k
+        s.z += (gz - s.z) * k
+        s.yaw += royale.hell.turn(s.yaw, s.tyaw) * (1.0 - std.f32.exp(-11.0 * dt))
+        s.scale += (s.tscale - s.scale) * (1.0 - std.f32.exp(-5.0 * dt))
+        let run = std.f32.sqrt((s.x - ox) * (s.x - ox) + (s.y - oy) * (s.y - oy)) / dt
+        s.speed += (std.f32.min(run / royale.hell.speed_of(s.scale), 1.3) - s.speed) * (1.0 - std.f32.exp(-10.0 * dt))
+        s.phase = std.f32.rem_euclid(s.phase + run * dt * 1.75 / std.f32.sqrt(s.scale) / std.f32.sqrt(s.scale), std.f32.TAU)
+        s.red += (redness(s.scale, s.rank) - s.red) * (1.0 - std.f32.exp(-2.0 * dt))
+        s.flash = std.f32.max(s.flash - 6.0 * dt, 0.0)
+        v.seen[i] = s
+    }
+    let m = v.me
+    let melt = std.f32.exp(-11.0 * dt)
+    m.ex = m.ex * melt
+    m.ey = m.ey * melt
+    m.ez = m.ez * melt
+    m.act_t += dt
+    if m.act != 8 && m.act != 9 && m.act_t > royale.hell.act_secs(m.act, m.scale) + 0.05 { m.act = royale.hell.IDLE }
+    m.shown = royale.hell.chase(m.shown, m.scale, 5.0, dt)
+    let run = std.f32.sqrt(m.body.vx * m.body.vx + m.body.vy * m.body.vy)
+    m.speed = royale.hell.chase(m.speed, std.f32.min(run / royale.hell.speed_of(m.scale), 1.3), 10.0, dt)
+    m.phase = std.f32.rem_euclid(m.phase + run * dt * 1.75 / m.shown, std.f32.TAU)
+    m.flash = std.f32.max(m.flash - 5.0 * dt, 0.0)
+    v.me = m
+    v.hurt = v.hurt * std.f32.exp(-2.6 * dt)
+    v.shake = v.shake * std.f32.exp(-4.5 * dt)
+    v.heat = v.heat * std.f32.exp(-0.16 * dt)
+    v.gone = royale.hell.chase(v.gone, if m.life == 0 || m.life == 3 { 1.0 } else { 0.0 }, 2.5, dt)
+    v.title_left -= dt
+    for n in mut v.notes { n.left -= dt }
+    v.notes.retain { n => n.left > 0.0 }
+}
+
+/// The player's place this instant: between two steps of prediction.
+fn View.my_place(v: View, part: f32) -> (f32, f32, f32) {
+    let m = v.me
+    (royale.hell.mix(m.before.x, m.body.x, part) + m.ex, royale.hell.mix(m.before.y, m.body.y, part) + m.ey, royale.hell.mix(m.before.z, m.body.z, part) + m.ez)
+}
+
+/// The ground around a point, without its dents.
+priv fn View.brow(v: View, x: f32, y: f32) -> f32 {
+    let top: f32 = 0.0
+    for o in [[0.0f32, 0.0], [0.7, 0.0], [-0.7, 0.0], [0.0, 0.7], [0.0, -0.7]] {
+        top = std.f32.max(top, royale.hell.height(v.ground.top, x + o[0], y + o[1]))
+    }
+    top
+}
+
+fn View.aim(mut v: View, part: f32, w: f32, h: f32, dt: f32) {
+    let c = v.cam
+    let (x, y, z) = v.my_place(part)
+    let size = v.me.shown
+    let fx = x
+    let fy = y
+    let fz = z + 1.75 * size
+    if v.gone > 0.3 && v.me.killer != v.id {
+        // The dead watch whoever drank them.
+        if v.where_is(v.me.killer) is .Some(at) { let k = (v.gone - 0.3) * 1.3; fx = royale.hell.mix(x, at.0, k); fy = royale.hell.mix(y, at.1, k); fz = royale.hell.mix(fz, at.2 + 1.6 * at.3, k); size = std.f32.max(size, at.3) }
+    }
+    let (sy, cy) = std.f32.sin_cos(c.yaw)
+    let (sp, cp) = std.f32.sin_cos(c.pitch)
+    c.f = [cy * cp, sy * cp, sp]
+    c.r = [sy, -cy, 0.0]
+    c.u = [-cy * sp, -sy * sp, cp]
+    // A spring that never overshoots. A leap, a fall or a new body is followed at once.
+    if std.f32.abs(fz - c.level) > 6.0 + 2.0 * size { c.level = fz; c.rising = 0.0; c.feet = z; c.back = 0.0 }
+    let pull: f32 = 9.0
+    let step = std.f32.min(dt, 0.05)
+    c.rising = (c.rising + (fz - c.level) * pull * pull * step) / ((1.0 + pull * step) * (1.0 + pull * step))
+    c.level += c.rising * step
+    c.feet = royale.hell.chase(c.feet, z, 16.0, dt)
+    fz = c.level
+
+    let back = (3.4 + 3.1 * size) * c.far * (if h > w { 1.25 } else { 1.0 })
+    // Over the right shoulder.
+    let side = 0.55 * size
+    // Slides in when a hill is in the way.
+    let free = back
+    let over: f32 = 1.0
+    for k in 1..25u64 {
+        let d = back * k.to_f32() / 24.0
+        // What is a little in the way is looked over instead: see `lift`.
+        let gap = fz - c.f[2] * d + 0.9 * size - v.brow(fx - c.f[0] * d + c.r[0] * side, fy - c.f[1] * d + c.r[1] * side)
+        if gap < 0.0 {
+            // Between two looks, where the hill crosses the line.
+            free = std.f32.max(back / 24.0 * (k.to_f32() - 1.0 + over / (over - gap)), 1.2 * size)
+            break
+        }
+        over = std.f32.max(gap, 0.001)
+    }
+    if c.back <= 0.0 { c.back = free }
+    c.back = royale.hell.chase(c.back, free, if free < c.back { 7.0 } else { 2.0 }, dt)
+    free = c.back
+    let jolt = v.shake * v.shake * 0.35 * std.f32.sqrt(size)
+    let tx = fx - c.f[0] * free + c.r[0] * side + (v.dice.roll() - 0.5) * jolt
+    let ty = fy - c.f[1] * free + c.r[1] * side + (v.dice.roll() - 0.5) * jolt
+    let tz = fz - c.f[2] * free + (v.dice.roll() - 0.5) * jolt
+    c.x = tx
+    c.y = ty
+    let need = std.f32.max(v.brow(tx, ty) + 0.7 - tz, 0.0)
+    c.lift = royale.hell.chase(c.lift, need, if need > c.lift { 9.0 } else { 2.5 }, dt)
+    // Never inside the ground, however fast it rose.
+    c.z = std.f32.max(std.f32.max(tz + c.lift, royale.hell.height(v.ground.top, tx, ty) + 0.3), v.tide + 0.5)
+    c.ty = if h > w { 0.80 } else { 0.62 }
+    c.tx = c.ty * w / h
+    v.cam = c
+}
+
+/// Fills the numbers every shader reads, in the order shaders.blood names them.
+fn View.uniforms(v: View, w: f32, h: f32, mut out: [f32]) {
+    let c = v.cam
+    let near: f32 = 0.25
+    let far: f32 = 900.0
+    let e = [c.x, c.y, c.z]
+    let rows: [[f32; 4]; 4] = [
+        [c.r[0] / c.tx, c.r[1] / c.tx, c.r[2] / c.tx, -dot(c.r, e) / c.tx]
+        [c.u[0] / c.ty, c.u[1] / c.ty, c.u[2] / c.ty, -dot(c.u, e) / c.ty]
+        [0.0; 4]
+        [c.f[0], c.f[1], c.f[2], -dot(c.f, e)]
+    ]
+    let a = (far + near) / (far - near)
+    let b = -2.0 * far * near / (far - near)
+    for k in 0..4u64 { rows[2][k] = a * rows[3][k] + (if k == 3 { b } else { 0.0 }) }
+    for col in 0..4u64 { for row in 0..4u64 { out[col * 4 + row] = rows[row][col] } }
+    put(mut out, 4, c.x, c.y, c.z, std.f32.rem_euclid(v.clock, 1000.0))
+    put(mut out, 5, c.r[0], c.r[1], c.r[2], c.tx)
+    put(mut out, 6, c.u[0], c.u[1], c.u[2], c.ty)
+    put(mut out, 7, c.f[0], c.f[1], c.f[2], v.tide)
+
+    // The light's own view, around a point ahead of the camera, moved in whole texels.
+    let reach = v.shadow_reach()
+    let sx: [f32; 3] = [0.5913, 0.8064, 0.0]
+    let sy: [f32; 3] = [-0.6080, 0.4458, 0.6569]
+    let at = v.shadow_at()
+    let texel = 2.0 * reach / 2048.0
+    let ox = std.f32.floor(dot(sx, at) / texel) * texel
+    let oy = std.f32.floor(dot(sy, at) / texel) * texel
+    let oz = dot(SUN, at)
+    for k in 0..3u64 {
+        out[32 + k * 4] = sx[k] / reach
+        out[33 + k * 4] = sy[k] / reach
+        out[34 + k * 4] = -SUN[k] / 130.0
+        out[35 + k * 4] = 0.0
+    }
+    put(mut out, 11, -ox / reach, -oy / reach, oz / 130.0, 1.0)
+    put(mut out, 12, SUN[0], SUN[1], SUN[2], if v.quality > 0.3 { 1.0 } else { 0.0 })
+    put(mut out, 13, 0.010, 0.0012, 0.0012, 0.0046)
+    // The Eye hangs over the altar and looks at the strongest.
+    let lord = v.board[0]
+    put(mut out, 14, 256.0, 256.0, 104.0, 42.0)
+    let far_off = lord.id == royale.hell.NOBODY
+    let lx = if far_off { c.x } else { lord.x }
+    let ly = if far_off { c.y } else { lord.y }
+    let open = std.f32.clamp(0.22 + std.f32.sqrt(lord.power / 2600.0) + v.rite * 0.02 + 0.05 * std.f32.sin(v.clock * 0.7), 0.2, 0.95)
+    let blink = std.f32.rem_euclid(v.clock, 9.7)
+    if blink < 0.24 { open = open * std.f32.abs(blink - 0.12) / 0.12 }
+    // Looks from where the camera is towards the strongest, so that everybody sees its pupil.
+    let toward: [f32; 3] = [(lx - 256.0) * 0.45 + (c.x - 256.0) * 0.55, (ly - 256.0) * 0.45 + (c.y - 256.0) * 0.55, -52.0]
+    put(mut out, 15, toward[0], toward[1], toward[2], open)
+    put(mut out, 16, v.rite / royale.hell.RITE_SECS, if v.glory >= 0.0 { std.f32.min(v.glory * 0.4, 1.0) } else { 0.0 }, v.hurt, v.gone)
+    put(mut out, 17, w, h, v.quality, 0.0)
+}
+
+fn View.shadow_reach(v: View) -> f32 { 30.0 + 9.0 * v.me.shown }
+
+fn View.shadow_at(v: View) -> [f32; 3] {
+    let r = v.shadow_reach() * 0.55
+    let flat = std.f32.max(std.f32.sqrt(v.cam.f[0] * v.cam.f[0] + v.cam.f[1] * v.cam.f[1]), 0.1)
+    [v.me.body.x + v.cam.f[0] / flat * r, v.me.body.y + v.cam.f[1] / flat * r, v.me.body.z]
+}
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
+
+fn put(mut out: [f32], i: u64, x: f32, y: f32, z: f32, w: f32) {
+    out[i * 4] = x
+    out[i * 4 + 1] = y
+    out[i * 4 + 2] = z
+    out[i * 4 + 3] = w
+}
+
+/// Whether a ball could be on screen.
+fn Camera.sees(c: Camera, x: f32, y: f32, z: f32, r: f32) -> bool {
+    let d = [x - c.x, y - c.y, z - c.z]
+    let ahead = dot(d, c.f)
+    if ahead < -r { return false }
+    let sx = std.f32.sqrt(1.0 + c.tx * c.tx)
+    let sy = std.f32.sqrt(1.0 + c.ty * c.ty)
+    std.f32.abs(dot(d, c.r)) - ahead * c.tx < r * sx && std.f32.abs(dot(d, c.u)) - ahead * c.ty < r * sy
+}
+
+/// Pieces of ground: small ones near, big coarse ones far. First those on screen, then those that may
+/// throw a shadow. Returns how many of each.
+fn View.patches(v: View, mut out: [f32]) -> (u64, u64) {
+    let n: u64 = 0
+    let near = 1.5 + 2.4 * v.quality
+    let work: Vec<(u64, u64, u64)> = [(0u64, 0u64, 1024u64)]
+    while work.len() > 0 {
+        let (x, y, size) = work[work.len() - 1]
+        work.truncate(work.len() - 1)
+        let half = size.to_f32() * 0.25
+        let mx = x.to_f32() * 0.5 + half
+        let my = y.to_f32() * 0.5 + half
+        if size <= 256 && !v.cam.sees(mx, my, 30.0, half * 1.5 + 34.0) { continue }
+        let dx = std.f32.max(std.f32.abs(mx - v.cam.x) - half, 0.0)
+        let dy = std.f32.max(std.f32.abs(my - v.cam.y) - half, 0.0)
+        let d = std.f32.sqrt(dx * dx + dy * dy)
+        if size > 16 && d < size.to_f32() * 0.5 * near {
+            let s = size / 2
+            work.push((x, y, s))
+            work.push((x + s, y, s))
+            work.push((x, y + s, s))
+            work.push((x + s, y + s, s))
+            continue
+        }
+        if (n + 1) * 4 > out.len() { break }
+        put(mut out, n, x.to_f32(), y.to_f32(), (size / 16).to_f32(), 16.0)
+        n += 1
+    }
+    let seen = n
+    if v.quality <= 0.3 { return (seen, 0) }
+    let at = v.shadow_at()
+    // Seen from the light: a square around the player, and further towards the light for what is tall.
+    let r = v.shadow_reach() + 5.7
+    for py in 0..64u64 {
+        for px in 0..64u64 {
+            let dx = px.to_f32() * 8.0 + 4.0 - at[0]
+            let dy = py.to_f32() * 8.0 + 4.0 - at[1]
+            let across = dx * 0.5913 + dy * 0.8064
+            let up = -dx * 0.6080 + dy * 0.4458
+            if std.f32.abs(across) > r || up > r || up < -r - 16.0 || (n + 1) * 4 > out.len() { continue }
+            put(mut out, n, (px * 16).to_f32(), (py * 16).to_f32(), 1.0, 16.0)
+            n += 1
+        }
+    }
+    (seen, n - seen)
+}
+
+/// Demons on screen by cut, nearest first, and within a cut by rank: writes 16 numbers each and
+/// returns how many of each.
+fn View.demons(mut v: View, part: f32, mut out: [f32], mut fx: Vec<f32>) -> [u64; 28] {
+    let lists: Vec<Vec<f32>> = []
+    for _ in 0..28u64 { lists.push([]) }
+    let close: u64 = 0
+    let c = v.cam
+    let sharp = 0.45 + 0.55 * v.quality
+    for i in 0..=v.seen.len() {
+        let own = i == v.seen.len()
+        let s = if own { v.my_shape(part) } else { v.seen[i] }
+        if !s.known || (!own && i.to_u32() == v.id) { continue }
+        if own && (v.me.life == 0 || v.cam.far < 0.62) { continue }
+        let dx = s.x - c.x
+        let dy = s.y - c.y
+        let dz = s.z + s.scale - c.z
+        let d = std.f32.sqrt(dx * dx + dy * dy + dz * dz)
+        v.adorn(s, d, own, mut fx)
+        if !c.sees(s.x, s.y, s.z + 1.1 * s.scale, 2.1 * s.scale) { continue }
+        let near = d / s.scale
+        let cut: u64 = if near < 13.0 * sharp { 0 } else if near < 34.0 * sharp { 1 } else if near < 90.0 * sharp { 2 } else { 3 }
+        // Too many up close would choke the card.
+        if cut == 0 { close += 1; if close > 60 { cut = 1 } }
+        let list = cut * 7 + std.num.min(s.rank, 6).to_u64()
+        let secs = if s.act == royale.hell.DEATH { 1.7 } else if s.act == royale.hell.BIRTH { 0.9 } else { royale.hell.act_secs(s.act, s.scale) }
+        let p = std.f32.clamp(s.act_t / secs, 0.0, 1.0)
+        let flags: f32 = (if s.look & L_GUARD != 0 { 1.0 } else { 0.0 }) + (if s.look & L_FRENZY != 0 { 2.0 } else { 0.0 })
+        let seed = royale.hell.hash01(3, i, 1)
+        for x in [s.x, s.y, s.z, s.yaw, s.scale, s.act.to_f32(), p, s.phase, s.rank.to_f32(), s.red, s.flash, seed, std.f32.min(s.speed, 1.2), 0.0, flags, std.f32.rem_euclid(v.clock, 1000.0)] {
+            lists[list].push(x)
+        }
+    }
+    let counts: [u64; 28] = [0; 28]
+    let at: u64 = 0
+    for k in 0..28u64 {
+        let n = std.num.min(lists[k].len(), (out.len() - at) / SOUL_FLOATS * SOUL_FLOATS)
+        for j in 0..n { out[at + j] = lists[k][j] }
+        at += n
+        counts[k] = n / SOUL_FLOATS
+    }
+    counts
+}
+
+/// The player, in the shape of everybody else.
+priv fn View.my_shape(v: View, part: f32) -> Seen {
+    let m = v.me
+    let (x, y, _) = v.my_place(part)
+    let z = v.cam.feet
+    let look = (if m.guard > 0.0 { L_GUARD } else { 0u8 }) | (if m.frenzy > 0.0 { L_FRENZY } else { 0u8 }) | L_PLAYER
+    Seen {
+        known: v.ready, x, y, z, yaw: m.body.yaw, scale: m.shown, act: m.act, act_t: m.act_t, rank: m.rank, look, hp: m.hp / m.most
+        phase: m.phase, speed: m.speed, red: redness(m.shown, m.rank), flash: m.flash
+    }
+}
+
+/// Light that a demon gives off: the trail of its axe, its aura, its beacon.
+priv fn View.adorn(mut v: View, s: Seen, d: f32, own: bool, mut fx: Vec<f32>) {
+    if s.act == royale.hell.SWING && d < 70.0 {
+        let p = s.act_t / royale.hell.swing_of(s.scale)
+        if p > 0.25 && p < 0.85 {
+            let k = 0.18 + 0.9 * s.red
+            light(mut fx, s.x, s.y, s.z + 1.15 * s.scale, s.yaw, royale.hell.reach_of(s.scale) * 1.05, s.scale, (p - 0.25) / 0.5, 4.0, 0.5 + 2.2 * k, 0.34 - 0.25 * s.red, 0.30 - 0.25 * s.red, 0.75 * k + 0.1)
+        }
+    }
+    if s.act == royale.hell.DEATH || s.act == royale.hell.BIRTH { return }
+    if s.rank >= royale.hell.RANK_BEACON {
+        let k = 1.0 + 0.6 * (s.rank - 4).to_f32()
+        light(mut fx, s.x, s.y, s.z + 1.0 * s.scale, 0.0, (0.5 + 0.22 * s.scale) * k, 190.0, 0.0, 1.0, 1.9, 0.07, 0.03, if own { 0.10 } else { 0.55 })
+    }
+    if s.rank >= royale.hell.TYRANT && d < 130.0 {
+        let k = (s.rank - 2).to_f32()
+        if !own || v.cam.far > 0.9 { light(mut fx, s.x, s.y, s.z + 1.25 * s.scale, 0.0, 1.9 * s.scale, 0.0, 0.0, 5.0, 1.0, 0.035, 0.015, 0.13 * k * (if own { 0.4 } else { 1.0 })) }
+        light(mut fx, s.x, s.y, s.z + 0.12, 0.0, 1.6 * s.scale, 0.55, v.clock, 3.0, 1.4, 0.05, 0.02, 0.12 * k)
+        if v.dice.roll() < 0.10 * k {
+            let (sin, cos) = std.f32.sin_cos(v.dice.between(0.0, std.f32.TAU))
+            let r = s.scale * v.dice.between(0.5, 1.5)
+            v.bit(Bit { kind: EMBERS, x: s.x + cos * r, y: s.y + sin * r, z: s.z + 0.2, vx: -sin * 1.5, vy: cos * 1.5, vz: v.dice.between(3.0, 8.0), left: v.dice.between(0.5, 1.3), size: 0.05 + 0.022 * s.scale, r: 1.0, g: 0.12, b: 0.03, glow: 3.0, to: 0 })
+        }
+    }
+}
+
+fn light(mut fx: Vec<f32>, x: f32, y: f32, z: f32, yaw: f32, a: f32, b: f32, t: f32, kind: f32, r: f32, g: f32, bl: f32, alpha: f32) {
+    if fx.len() > 2800 * FX_FLOATS { return }
+    for n in [x, y, z, yaw, a, b, t, kind, r, g, bl, alpha] { fx.push(n) }
+}
+
+/// Waves, rings, relics and shots.
+fn View.glow(mut v: View, mut fx: Vec<f32>, mut cubes: Vec<f32>) {
+    for s in v.waves {
+        let k = std.f32.min(std.f32.min(s.left / s.all * 3.0, 1.0), 1.0)
+        light(mut fx, s.x, s.y, s.z, s.yaw, s.half, 1.1 + 0.5 * s.half, 0.0, 2.0, 3.2, 0.10, 0.05, k)
+        light(mut fx, s.x, s.y, s.z, 0.0, s.half * 1.7, 0.0, 0.0, 0.0, 1.4, 0.06, 0.03, 0.4 * k)
+    }
+    for r in v.rings {
+        let t = 1.0 - r.left / r.secs
+        light(mut fx, r.x, r.y, r.z, 0.0, r.r * std.f32.sqrt(t) + 0.3, 0.6, v.clock, 3.0, r.r_, r.g_, r.b_, (1.0 - t) * 0.9)
+    }
+    for m in v.marks {
+        let kind = m.kind & 7
+        let (r, g, b) = relic_colour(kind)
+        if m.kind & 8 != 0 {
+            // A maw lies nearly shut: teeth in a ring.
+            for k in 0..10u64 {
+                let (sin, cos) = std.f32.sin_cos(k.to_f32() * 0.6283185)
+                cube(mut cubes, m.x + cos * 0.9, m.y + sin * 0.9, m.z + 0.12, 0.2, 0.45, 0.36, 0.26, -1.0)
+            }
+            if m.kind & 16 != 0 { light(mut fx, m.x, m.y, m.z + 0.1, 0.0, 1.3, 0.8, v.clock, 3.0, 0.8, 0.5, 0.2, 0.35) }
+            continue
+        }
+        // Only those who may take it see it shine.
+        let k: f32 = if v.me.humble { 1.0 } else { 0.18 }
+        let up = m.z + 0.9 + 0.15 * std.f32.sin(v.clock * 2.0 + m.x)
+        light(mut fx, m.x, m.y, up, 0.0, 1.1, 0.0, 0.0, 0.0, r, g, b, 0.35 * k)
+        light(mut fx, m.x, m.y, m.z, 0.0, 0.22, 26.0, 0.0, 1.0, r * 1.3, g * 1.3, b * 1.3, 0.4 * k)
+        relic(mut cubes, kind, m.x, m.y, up, v.clock * 1.5, r, g, b)
+    }
+    for s in v.shots {
+        let (r, g, b) = relic_colour(s.kind)
+        light(mut fx, s.x, s.y, s.z, 0.0, 2.4, 0.0, 0.0, 0.0, r * 3.0, g * 3.0, b * 3.0, 1.0)
+        relic(mut cubes, s.kind, s.x, s.y, s.z, v.clock * 14.0, r, g, b)
+        for _ in 0..2u64 {
+            v.bit(Bit { kind: EMBERS, x: s.x, y: s.y, z: s.z, vx: v.dice.between(-1.0, 1.0), vy: v.dice.between(-1.0, 1.0), vz: v.dice.between(-1.0, 1.0), left: 0.7, size: 0.12, r, g, b, glow: 3.0, to: 0 })
+        }
+    }
+}
+
+priv fn relic_colour(kind: u8) -> (f32, f32, f32) {
+    match kind { 1 => (1.0, 0.25, 0.30), 2 => (0.45, 0.60, 0.70), 3 => (0.95, 0.85, 0.60), _ => (1.0, 0.62, 0.12) }
+}
+
+/// A relic is a handful of voxels.
+priv fn relic(mut cubes: Vec<f32>, kind: u8, x: f32, y: f32, z: f32, spin: f32, r: f32, g: f32, b: f32) {
+    let (sin, cos) = std.f32.sin_cos(spin)
+    let shape: Vec<[f32; 3]> = match kind {
+        1 => [[0.0, 0.0, -0.4], [0.0, 0.0, -0.2], [0.0, 0.0, 0.0], [0.0, 0.0, 0.2], [0.2, 0.0, 0.4], [-0.2, 0.0, 0.4], [0.0, 0.0, 0.4]]
+        2 => [[0.4, 0.0, 0.0], [-0.4, 0.0, 0.0], [0.3, 0.0, 0.2], [-0.3, 0.0, 0.2], [0.2, 0.0, -0.1], [-0.2, 0.0, -0.1], [0.0, 0.0, -0.1]]
+        3 => [[0.1, 0.1, 0.1], [-0.1, 0.1, 0.1], [0.1, -0.1, 0.1], [-0.1, -0.1, 0.1], [0.1, 0.1, 0.3], [-0.1, 0.1, 0.3], [0.1, -0.1, 0.3], [-0.1, -0.1, 0.3], [0.0, 0.1, -0.1], [0.0, -0.1, -0.1]]
+        _ => [[-0.4, 0.0, 0.3], [-0.2, 0.0, 0.1], [0.0, 0.0, 0.0], [0.2, 0.0, 0.05], [0.4, 0.0, 0.2], [0.4, 0.15, 0.3], [0.4, -0.15, 0.3]]
+    }
+    for p in shape { cube(mut cubes, x + p[0] * cos - p[1] * sin, y + p[0] * sin + p[1] * cos, z + p[2], 0.2, r * 0.7, g * 0.7, b * 0.7, 0.6) }
+}
+
+/// `glow` below 0 keeps it from tumbling.
+fn cube(mut cubes: Vec<f32>, x: f32, y: f32, z: f32, size: f32, r: f32, g: f32, b: f32, glow: f32) {
+    for n in [x, y, z, size, r, g, b, glow] { cubes.push(n) }
+}

@@ -1,0 +1,29 @@
+namespace royale.years
+
+/// `years SOULS MINUTES BLOOD`: gives one demon that much blood, and again whenever it dies, to see
+/// whether a demon of that size grows or starves.
+fn hero(souls: u64, minutes: u64, blood: f32) needs { std.sys.Stdio, std.sys.Clock } {
+    let w = royale.hell.World.new(7, souls)
+    for _ in 0..3600u64 { w.step(); w.events.clear() }
+    let id: u64 = 0
+    let lives: u8 = 0
+    let said = ""
+    let since: u64 = 0
+    for t in 0..minutes * 1800 {
+        let s = w.souls[id]
+        if s.up() && (s.lives != lives || t == 0) {
+            if t > 0 { said.push(" died after ${since / 30}s;") }
+            since = 0
+            lives = s.lives
+            w.souls[id].power = blood
+            w.souls[id].rank = royale.hell.rank_of(blood)
+            w.souls[id].scale = royale.hell.scale_of(blood, w.souls[id].rank)
+            w.souls[id].hp = royale.hell.health_of(w.souls[id].scale)
+        }
+        w.step()
+        w.events.clear()
+        since += 1
+        if since % 900 == 0 && w.souls[id].up() { said.push(" ${w.souls[id].power.to_u64()}") }
+    }
+    std.sys.Stdio.eprintln("$souls souls, from ${blood.to_u64()}:$said")
+}

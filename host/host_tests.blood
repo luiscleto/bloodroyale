@@ -1,0 +1,296 @@
+/// Unit tests for WebSocket coding, HTTP/path safety, content types, and limits.
+namespace royale.host
+
+test "ws accept key matches RFC 6455 test vector" {
+    assert ws_accept_key("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+    assert ws_accept_key("  dGhlIHNhbXBsZSBub25jZQ==  ") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+}
+
+test "ws frame coding small, 126, and 127 lengths both ways" {
+    let mask: [u8; 4] = [0x37u8, 0xfau8, 0x21u8, 0x3du8]
+
+    // Small payload (< 126), masked and unmasked
+    let small = std.bytes.of_str("blood royale")
+    let enc_m = std.bytes.Bytes.new()
+    ws_encode_frame(mut enc_m, true, WS_OP_BINARY, small.view_of(), .Some(mask))
+    assert enc_m.len() == 2u64 + 4u64 + small.len()
+    match ws_decode_frame(enc_m.view_of(), 256, true) {
+        .Frame { frame, consumed } => {
+            assert consumed == enc_m.len()
+            assert frame.fin
+            assert frame.opcode == WS_OP_BINARY
+            assert std.bytes.eq(frame.payload.view_of(), small.view_of())
+        }
+        _ => assert false
+    }
+
+    let enc_u = std.bytes.Bytes.new()
+    ws_encode_frame(mut enc_u, true, WS_OP_BINARY, small.view_of(), .None)
+    assert enc_u.len() == 2u64 + small.len()
+    match ws_decode_frame(enc_u.view_of(), 256, false) {
+        .Frame { frame, consumed } => {
+            assert consumed == enc_u.len()
+            assert std.bytes.eq(frame.payload.view_of(), small.view_of())
+        }
+        _ => assert false
+    }
+
+    // Medium payload (126..65535 -> 16-bit extended length)
+    let med = std.bytes.Bytes.new()
+    for i in 0..300u64 { med.push_byte((i & 0xffu64).to_u8()) }
+    let enc_med = std.bytes.Bytes.new()
+    ws_encode_frame(mut enc_med, true, WS_OP_BINARY, med.view_of(), .Some(mask))
+    assert (enc_med.byte(1) & 0x7fu8) == 126u8
+    assert enc_med.len() == 4u64 + 4u64 + 300u64
+    match ws_decode_frame(enc_med.view_of(), 1024, true) {
+        .Frame { frame, consumed } => {
+            assert consumed == enc_med.len()
+            assert std.bytes.eq(frame.payload.view_of(), med.view_of())
+        }
+        _ => assert false
+    }
+
+    // Large payload (>= 65536 -> 64-bit extended length)
+    let big = std.bytes.Bytes.new()
+    big.grow(70000)
+    for i in 0..70000u64 { big.push_byte(((i * 7u64) & 0xffu64).to_u8()) }
+    let enc_big = std.bytes.Bytes.new()
+    ws_encode_frame(mut enc_big, true, WS_OP_BINARY, big.view_of(), .None)
+    assert (enc_big.byte(1) & 0x7fu8) == 127u8
+    assert enc_big.len() == 10u64 + 70000u64
+    match ws_decode_frame(enc_big.view_of(), 80000, false) {
+        .Frame { frame, consumed } => {
+            assert consumed == enc_big.len()
+            assert std.bytes.eq(frame.payload.view_of(), big.view_of())
+        }
+        _ => assert false
+    }
+}
+
+test "ws frame split and joined buffers" {
+    let mask: [u8; 4] = [0x11u8, 0x22u8, 0x33u8, 0x44u8]
+    let p1 = std.bytes.of_str("first")
+    let p2 = std.bytes.of_str("second frame")
+    let wire = std.bytes.Bytes.new()
+    ws_encode_frame(mut wire, true, WS_OP_BINARY, p1.view_of(), .Some(mask))
+    let first_len = wire.len()
+    ws_encode_frame(mut wire, true, WS_OP_TEXT, p2.view_of(), .Some(mask))
+
+    // Every strict prefix of frame 1 must report Incomplete.
+    for cut in 0..first_len {
+        let dec = ws_decode_frame(wire.view_of()[0..cut], 256, true)
+        assert dec is WsDecoded.Incomplete
+    }
+
+    // Joined buffer decodes both frames in order.
+    let c1: u64 = 0
+    match ws_decode_frame(wire.view_of(), 256, true) {
+        .Frame { frame, consumed } => {
+            c1 = consumed
+            assert frame.opcode == WS_OP_BINARY
+            assert std.bytes.eq(frame.payload.view_of(), p1.view_of())
+        }
+        _ => assert false
+    }
+    match ws_decode_frame(wire.view_of()[c1..wire.len()], 256, true) {
+        .Frame { frame, consumed } => {
+            assert c1 + consumed == wire.len()
+            assert frame.opcode == WS_OP_TEXT
+            assert std.bytes.eq(frame.payload.view_of(), p2.view_of())
+        }
+        _ => assert false
+    }
+}
+
+test "ws frame too large and malformed rejection" {
+    let mask: [u8; 4] = [1u8, 2, 3, 4]
+
+    // Too large: 257 bytes against 256 limit, even when only header arrived.
+    let big_hdr = std.bytes.Bytes.new()
+    big_hdr.push_byte(0x82u8)
+    big_hdr.push_byte(0x80u8 | 126u8)
+    big_hdr.push_u16_be(257u16)
+    assert ws_decode_frame(big_hdr.view_of(), MAX_CLIENT_FRAME, true) is WsDecoded.TooLarge { len: 257 }
+
+    // Unmasked client frame when require_mask is true.
+    let unmasked = std.bytes.Bytes.new()
+    ws_encode_frame(mut unmasked, true, WS_OP_BINARY, std.bytes.of_str("hi").view_of(), .None)
+    assert ws_decode_frame(unmasked.view_of(), 256, true) is WsDecoded.Malformed
+
+    // Non-zero RSV bit.
+    let bad_rsv = std.bytes.Bytes.new()
+    ws_encode_frame(mut bad_rsv, true, WS_OP_BINARY, std.bytes.of_str("hi").view_of(), .Some(mask))
+    let rsv_vec = bad_rsv.into_vec()
+    rsv_vec[0] = rsv_vec[0] | 0x40u8
+    assert ws_decode_frame(rsv_vec.view_of(), 256, true) is WsDecoded.Malformed
+
+    // Invalid opcode (0x3).
+    let bad_op: [u8; 6] = [0x83u8, 0x80u8, 1, 2, 3, 4]
+    assert ws_decode_frame(bad_op[0..6], 256, true) is WsDecoded.Malformed
+
+    // Fragmented control frame (ping with FIN=0).
+    let frag_ping: [u8; 6] = [0x09u8, 0x80u8, 1, 2, 3, 4]
+    assert ws_decode_frame(frag_ping[0..6], 256, true) is WsDecoded.Malformed
+
+    // Control frame > 125 bytes.
+    let big_ping: [u8; 8] = [0x89u8, 0x80u8 | 126u8, 0, 126, 1, 2, 3, 4]
+    assert ws_decode_frame(big_ping[0..8], 256, true) is WsDecoded.Malformed
+
+    // Non-canonical 126 length (< 126).
+    let noncanon: [u8; 8] = [0x82u8, 0x80u8 | 126u8, 0, 10, 1, 2, 3, 4]
+    assert ws_decode_frame(noncanon[0..8], 256, true) is WsDecoded.Malformed
+
+    // 64-bit length with MSB set.
+    let msb_set: [u8; 10] = [0x82u8, 0x80u8 | 127u8, 0x80u8, 0, 0, 0, 0, 1, 0, 0]
+    assert ws_decode_frame(msb_set[0..10], 256, true) is WsDecoded.Malformed
+
+    // Close frame with code 1013.
+    let close_f = std.bytes.Bytes.new()
+    ws_encode_close(mut close_f, WS_CLOSE_TRY_AGAIN, "full")
+    match ws_decode_frame(close_f.view_of(), 256, false) {
+        .Frame { frame, .. } => {
+            assert frame.opcode == WS_OP_CLOSE
+            let code = (frame.payload.byte(0).to_u16() << 8) | frame.payload.byte(1).to_u16()
+            assert code == 1013u16
+        }
+        _ => assert false
+    }
+}
+
+test "path escapes and static path mapping" {
+    assert safe_doc_path("docs", "/") == .Some("docs/index.html")
+    assert safe_doc_path("docs/", "/app.js?v=42") == .Some("docs/app.js")
+    assert safe_doc_path("docs", "/sub/style.css#top") == .Some("docs/sub/style.css")
+    assert safe_doc_path("docs", "/my%20file.png") == .Some("docs/my file.png")
+
+    // Traversal and escape attempts must all be rejected.
+    assert safe_doc_path("docs", "/../etc/passwd") == .None
+    assert safe_doc_path("docs", "/a/../../etc/passwd") == .None
+    assert safe_doc_path("docs", "/%2e%2e/etc/passwd") == .None
+    assert safe_doc_path("docs", "/%2E%2e%2fsecret") == .None
+    assert safe_doc_path("docs", "/a%5cb") == .None
+    assert safe_doc_path("docs", "/a\\b") == .None
+    assert safe_doc_path("docs", "/a%00b.html") == .None
+    assert safe_doc_path("docs", "/./index.html") == .None
+    assert safe_doc_path("docs", "//etc/passwd") == .None
+    assert safe_doc_path("docs", "relative/path") == .None
+    assert safe_doc_path("docs", "/bad%zz") == .None
+}
+
+test "content types cover all required extensions" {
+    assert content_type_of("docs/index.html") == "text/html; charset=utf-8"
+    assert content_type_of("docs/game.js") == "text/javascript; charset=utf-8"
+    assert content_type_of("docs/hell.wasm") == "application/wasm"
+    assert content_type_of("docs/icon.png") == "image/png"
+    assert content_type_of("docs/logo.svg") == "image/svg+xml"
+    assert content_type_of("docs/clip.mp4") == "video/mp4"
+    assert content_type_of("docs/font.woff2") == "font/woff2"
+    assert content_type_of("docs/arena.json") == "application/json; charset=utf-8"
+    assert content_type_of("docs/ICON.PNG") == "image/png"
+    assert content_type_of("docs/README") == "application/octet-stream"
+}
+
+test "http parsing, upgrade detection, and proxy IP trust" {
+    let raw = "GET /arena HTTP/1.1\r\nHost: localhost\r\nUpgrade: WebSocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nCF-Connecting-IP: 203.0.113.5\r\nX-Forwarded-For: 198.51.100.2, 127.0.0.1"
+    let .Some(req) = parse_http_request(raw) else { assert false; return }
+    assert req.method is HttpMethod.Get
+    assert req.target == "/arena"
+    assert ws_upgrade_key(req) == .Some("dGhlIHNhbXBsZSBub25jZQ==")
+
+    // Proxy headers trusted from loopback (127.0.0.1), CF-Connecting-IP preferred over XFF.
+    assert resolve_client_addr(0x7f00_0001u32, req) == "203.0.113.5"
+
+    // Proxy headers ignored from non-loopback peer (192.0.2.9).
+    let remote = (192u32 << 24) | (0u32 << 16) | (2u32 << 8) | 9u32
+    assert resolve_client_addr(remote, req) == "192.0.2.9"
+
+    // X-Forwarded-For leftmost entry used when CF-Connecting-IP is absent.
+    let raw2 = "GET /arena.json HTTP/1.1\r\nX-Forwarded-For: 198.51.100.7, 10.0.0.1"
+    let .Some(req2) = parse_http_request(raw2) else { assert false; return }
+    assert resolve_client_addr(0x7f00_0001u32, req2) == "198.51.100.7"
+
+    // arena.json formatting.
+    let j = arena_json("Hell \"One\"", 3000, 12, 200)
+    assert j == "{\"name\":\"Hell \\\"One\\\"\",\"souls\":3000,\"players\":12,\"most\":200,\"version\":${royale.hell.VERSION}}"
+}
+
+test "limits enforce per-address sockets, total cap, join cooldown, and frame rate" {
+    let key = std.crypto.SipKey.from_bytes([1u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
+    let lim = Limits.with_key(key, 5)
+    assert lim.max_sockets == 105u64
+
+    // A page load needs many sockets, a player one seat.
+    for _ in 0..MAX_SOCKS_PER_ADDR { assert lim.try_add_addr("10.0.0.1") }
+    assert !lim.try_add_addr("10.0.0.1")
+    assert lim.try_add_addr("10.0.0.2")
+    lim.release_addr("10.0.0.1")
+    assert lim.try_add_addr("10.0.0.1")
+    for _ in 0..MAX_SEATS_PER_ADDR { assert lim.try_seat("10.0.0.1") }
+    assert !lim.try_seat("10.0.0.1")
+    assert lim.try_seat("10.0.0.2")
+    lim.release_seat("10.0.0.1")
+    assert lim.try_seat("10.0.0.1")
+
+    // Total sockets cap = max_players + 100.
+    for _ in 0..105u64 { assert lim.try_open_socket() }
+    assert !lim.try_open_socket()
+    lim.close_socket()
+    assert lim.try_open_socket()
+
+    // 3 s between joins of one address.
+    let t0 = 10_000_000_000u64
+    assert lim.try_join_addr("10.0.0.1", t0)
+    assert !lim.try_join_addr("10.0.0.1", t0 + 1_000_000_000u64)
+    assert !lim.try_join_addr("10.0.0.1", t0 + 2_999_999_999u64)
+    assert lim.try_join_addr("10.0.0.2", t0 + 100u64)
+    assert lim.try_join_addr("10.0.0.1", t0 + 3_000_000_000u64)
+
+    // Frame rate limit: 90 frames/s allowed, 91st rejected, next second resets.
+    let rate = FrameRate {}
+    for i in 0..90u64 {
+        assert rate.hit(t0 + i * 1_000_000u64)
+    }
+    assert !rate.hit(t0 + 500_000_000u64)
+    assert rate.hit(t0 + 1_000_000_000u64)
+}
+
+test "cli config parses all flags" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.push_arg("--port")
+        std.sys.Env.Test.push_arg("0")
+        std.sys.Env.Test.push_arg("--souls=5000")
+        std.sys.Env.Test.push_arg("--players")
+        std.sys.Env.Test.push_arg("120")
+        std.sys.Env.Test.push_arg("--docs")
+        std.sys.Env.Test.push_arg("/tmp/d")
+        std.sys.Env.Test.push_arg("--hall=/tmp/h.txt")
+        std.sys.Env.Test.push_arg("--upload=100")
+        std.sys.Env.Test.push_arg("--open")
+        std.sys.Env.Test.push_arg("--name")
+        std.sys.Env.Test.push_arg("My Arena")
+        let cfg = parse_config()
+        assert cfg.port == 0u16
+        assert cfg.souls == 5000u64
+        assert cfg.max_players == 120u64
+        assert cfg.docs_dir == "/tmp/d"
+        assert cfg.hall_path == "/tmp/h.txt"
+        assert cfg.open
+        assert cfg.upload == 100u64
+        assert cfg.name == "My Arena"
+    }
+}
+
+test "a purse never spends more than the line carries" {
+    let p = Purse.new(100, 0)
+    let sent: u64 = 0
+    // Players who want far more than there is, for a minute.
+    for t in 1..900u64 {
+        p.settle(t * 66_666_667, sent)
+        if p.left > 0 { sent += 1_300_000 }
+    }
+    assert sent <= p.rate * 60 + 2 * 1_300_000 && sent * 10 > p.rate * 60 * 9
+    assert p.share(10) == royale.hell.BUDGET && p.share(100000) == royale.hell.LEAST_BUDGET
+    assert p.has_room(300) && !p.has_room(2000)
+    let free = Purse.new(0, 0)
+    assert free.has_room(100000) && free.share(100000) == royale.hell.BUDGET
+}

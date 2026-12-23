@@ -1,0 +1,153 @@
+/// Per-address and per-connection resource limits.
+namespace royale.host
+
+pub const MAX_HEAD_BYTES: u64 = 8192
+pub const MAX_CLIENT_FRAME: u64 = 256
+pub const MAX_FRAMES_PER_SEC: u64 = 90
+/// A browser opens half a dozen at once just to load the page; seats are what is scarce.
+pub const MAX_SOCKS_PER_ADDR: u64 = 24
+pub const MAX_SEATS_PER_ADDR: u64 = 4
+pub const MAX_UNSENT_BYTES: u64 = 65536
+pub const JOIN_COOLDOWN_NS: u64 = 3_000_000_000
+pub const HELLO_TIMEOUT_NS: u64 = 10_000_000_000
+pub const UNSENT_TIMEOUT_NS: u64 = 10_000_000_000
+pub const PING_IDLE_NS: u64 = 20_000_000_000
+pub const DEAD_TIMEOUT_NS: u64 = 10_000_000_000
+pub const MAX_STATIC_BYTES: u64 = 64 * 1024 * 1024
+
+/// What may be sent, so that a host with a small or metered line never goes over it.
+pub struct Purse {
+    /// Bytes a second, or 0 for no limit.
+    pub rate: u64 = 0
+    left: i64 = 0
+    counted: u64 = 0
+    at_ns: u64 = 0
+    /// Who goes first, so that nobody always goes last.
+    turn: u64 = 0
+}
+
+/// A line of so many megabits. The rest of it goes to packet headers.
+pub fn Purse.new(mbit: u64, now: u64) -> Purse { Purse { rate: mbit * 115_000, at_ns: now } }
+
+/// Takes in what the time since the last call allows, and pays for what was sent by then. What isn't
+/// used is kept for a quarter of a second at most.
+pub fn Purse.settle(mut p: Purse, now: u64, sent: u64) {
+    if p.rate == 0 { return }
+    let gone = std.num.min(now.saturating_sub(p.at_ns), 1_000_000_000)
+    p.left += (p.rate * (gone / 1000) / 1_000_000).to_i64() - (sent - p.counted).to_i64()
+    p.left = std.num.min(p.left, (p.rate / 4).to_i64())
+    p.counted = sent
+    p.at_ns = now
+}
+
+/// Bytes a player's frame should stay under with so many of them at fifteen frames a second.
+pub fn Purse.share(p: Purse, players: u64) -> u64 {
+    if p.rate == 0 { return royale.hell.BUDGET }
+    std.num.clamp(p.rate / 15 / std.num.max(players, 1), royale.hell.LEAST_BUDGET, royale.hell.BUDGET)
+}
+
+/// Whether the line would still give everybody enough with one more.
+pub fn Purse.has_room(p: Purse, players: u64) -> bool { p.rate == 0 || p.rate / 15 / (players + 1) >= royale.hell.LEAST_BUDGET }
+
+pub struct Limits {
+    pub max_sockets: u64
+    pub open_sockets: u64
+    socks_by_addr: std.SecureMap<str, u64>
+    seats_by_addr: std.SecureMap<str, u64>
+    last_join_ns: std.SecureMap<str, u64>
+}
+
+pub fn Limits.new(max_players: u64) -> Limits needs { std.sys.Random } fails { std.sys.IoError } {
+    Limits {
+        max_sockets: max_players + 100u64
+        open_sockets: 0u64
+        socks_by_addr: std.SecureMap.new<str, u64>()?
+        seats_by_addr: std.SecureMap.new<str, u64>()?
+        last_join_ns: std.SecureMap.new<str, u64>()?
+    }
+}
+
+pub fn Limits.with_key(key: std.crypto.SipKey, max_players: u64) -> Limits {
+    Limits {
+        max_sockets: max_players + 100u64
+        open_sockets: 0u64
+        socks_by_addr: std.SecureMap.with_key<str, u64>(key)
+        seats_by_addr: std.SecureMap.with_key<str, u64>(key)
+        last_join_ns: std.SecureMap.with_key<str, u64>(key)
+    }
+}
+
+pub fn Limits.try_open_socket(mut l: Limits) -> bool {
+    if l.open_sockets >= l.max_sockets { return false }
+    l.open_sockets += 1u64
+    true
+}
+
+pub fn Limits.close_socket(mut l: Limits) {
+    if l.open_sockets > 0u64 { l.open_sockets -= 1u64 }
+}
+
+/// Reserves one of an address's sockets.
+pub fn Limits.try_add_addr(mut l: Limits, addr: str) -> bool {
+    let cur: u64 = l.socks_by_addr.get_cloned_str(addr) ?? 0u64
+    if cur >= MAX_SOCKS_PER_ADDR { return false }
+    l.socks_by_addr.insert(addr.clone(), cur + 1u64)
+    true
+}
+
+pub fn Limits.release_addr(mut l: Limits, addr: str) {
+    let .Some(cur) = l.socks_by_addr.get_cloned_str(addr) else { return }
+    if cur <= 1u64 {
+        let _ = l.socks_by_addr.remove(addr)
+    } else {
+        l.socks_by_addr.insert(addr.clone(), cur - 1u64)
+    }
+}
+
+/// Reserves one of an address's seats in the arena.
+pub fn Limits.try_seat(mut l: Limits, addr: str) -> bool {
+    let cur: u64 = l.seats_by_addr.get_cloned_str(addr) ?? 0u64
+    if cur >= MAX_SEATS_PER_ADDR { return false }
+    l.seats_by_addr.insert(addr.clone(), cur + 1u64)
+    true
+}
+
+pub fn Limits.release_seat(mut l: Limits, addr: str) {
+    let .Some(cur) = l.seats_by_addr.get_cloned_str(addr) else { return }
+    if cur <= 1u64 {
+        let _ = l.seats_by_addr.remove(addr)
+    } else {
+        l.seats_by_addr.insert(addr.clone(), cur - 1u64)
+    }
+}
+
+/// Enforces 3 seconds between joins from one address.
+pub fn Limits.try_join_addr(mut l: Limits, addr: str, now_ns: u64) -> bool {
+    if l.last_join_ns.get_cloned_str(addr) is .Some(prev) {
+        if now_ns >= prev && now_ns - prev < JOIN_COOLDOWN_NS { return false }
+    }
+    l.last_join_ns.insert(addr.clone(), now_ns)
+    true
+}
+
+/// Drops expired join-cooldown entries so long-running servers stay bounded in memory.
+pub fn Limits.prune_joins(mut l: Limits, now_ns: u64) {
+    l.last_join_ns.retain { _, prev => now_ns >= prev && now_ns - prev < JOIN_COOLDOWN_NS }
+}
+
+@derive(Copy)
+pub struct FrameRate {
+    pub window_ns: u64 = 0
+    pub count: u64 = 0
+}
+
+/// Records one incoming client frame; returns `false` if over 90 frames in 1 second.
+pub fn FrameRate.hit(mut r: FrameRate, now_ns: u64) -> bool {
+    if r.window_ns == 0u64 || now_ns < r.window_ns || now_ns - r.window_ns >= 1_000_000_000u64 {
+        r.window_ns = now_ns
+        r.count = 1u64
+        return true
+    }
+    r.count += 1u64
+    r.count <= MAX_FRAMES_PER_SEC
+}

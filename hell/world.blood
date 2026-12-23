@@ -1,0 +1,1063 @@
+/// The arena, one tick at a time.
+namespace royale.hell
+
+pub const TICK: f32 = 0.033333335
+
+/// Side of a grid cell, and cells along the arena.
+const CELL: f32 = 4.0
+const CELLS: u64 = 128
+
+/// Things that happened, for eyes and ears. The numbers travel over the wire.
+pub const E_HIT: u8 = 1
+pub const E_CLANG: u8 = 2
+pub const E_KILL: u8 = 3
+pub const E_DRINK: u8 = 4
+pub const E_MOULT: u8 = 5
+pub const E_WAVE: u8 = 6
+pub const E_SLAM: u8 = 7
+pub const E_BOOM: u8 = 8
+pub const E_MAW: u8 = 9
+pub const E_HORN: u8 = 10
+pub const E_PICK: u8 = 11
+pub const E_NAILED: u8 = 12
+pub const E_ROT: u8 = 13
+
+/// `a` did it, `b` suffered it. What `f` and `g` mean depends on the kind.
+@derive(Copy)
+pub struct Event {
+    pub kind: u8 = 0
+    pub a: u32 = NOBODY
+    pub b: u32 = NOBODY
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub z: f32 = 0.0
+    pub f: f32 = 0.0
+    pub g: f32 = 0.0
+}
+
+/// A crescent of blood, flying flat.
+@derive(Copy)
+pub struct Wave {
+    pub id: u32, pub owner: u32
+    pub x: f32, pub y: f32, pub z: f32
+    pub dx: f32, pub dy: f32
+    pub half: f32, pub left: f32, pub bite: f32, pub speed: f32
+}
+
+/// A thrown skull, or a nail on its way.
+@derive(Copy)
+pub struct Shot {
+    pub kind: u8, pub owner: u32
+    pub x: f32, pub y: f32, pub z: f32
+    pub vx: f32, pub vy: f32, pub vz: f32
+    pub life: f32
+}
+
+/// A relic lying about, or a maw waiting.
+@derive(Copy)
+pub struct Thing {
+    pub kind: u8, pub owner: u32
+    pub x: f32, pub y: f32
+    /// Seconds before a maw is armed.
+    pub wait: f32, pub life: f32
+    /// Set for a maw somebody laid.
+    pub laid: bool
+}
+
+/// A voxel in the air.
+@derive(Copy)
+pub struct Chunk { pub x: f32, pub y: f32, pub z: f32, pub vx: f32, pub vy: f32, pub vz: f32, pub kind: u8 }
+
+/// A place that draws demons for a few minutes. Hills grow there.
+@derive(Copy)
+pub struct Lure { pub x: f32 = 256.0, pub y: f32 = 256.0, pub left: f32 = 0.0 }
+
+/// How somebody became a god.
+pub struct Ascent { pub name: str, pub secs: u64 = 0, pub kills: u32 = 0, pub souls: u64 = 0, pub blood: f32 = 0.0 }
+
+pub struct World {
+    pub ground: Ground
+    pub souls: Vec<Soul>
+    /// Names of players, and empty for demons.
+    pub names: Vec<str>
+    pub dice: Dice
+    pub tick: u32
+    /// Seconds since this world began.
+    pub time: f32
+    /// Height of the sea of blood, in metres.
+    pub tide: f32
+    pub waves: Vec<Wave>
+    pub shots: Vec<Shot>
+    pub things: Vec<Thing>
+    pub chunks: Vec<Chunk>
+    pub events: Vec<Event>
+    /// The strongest, first to last, a few times a second.
+    pub board: [u32; 8]
+    /// Blood the god has taken and not yet spent on relics.
+    pub tithe: f32
+    pub next_relic: f32
+    next_wave: u32
+    /// Where the crowds are going, and until when.
+    pub lures: [Lure; 5]
+    /// Who holds the altar, for how long, and seconds since somebody became a god (below 0: nobody).
+    pub priest: u32
+    pub rite: f32
+    pub glory: f32
+    pub risen: Option<Ascent>
+    /// Every column that changed, oldest first, and how many were forgotten before them.
+    pub journal: Vec<u32>
+    pub forgotten: u64
+    /// Rises when a new world begins.
+    pub age: u32
+    pub hall: Hall
+    /// Rise when somebody joins or leaves, and when the Hall changes.
+    pub names_rev: u32
+    pub hall_rev: u32
+    first: Vec<u32>
+    ids: Vec<u32>
+}
+
+pub fn World.new(seed: u64, souls: u64) -> World {
+    let n = std.num.clamp(souls, 2, 60000)
+    let w = World {
+        ground: Ground.new(seed), souls: Vec.filled(n, Soul {}), names: []
+        dice: Dice.new(seed + 77), tick: 0, time: 0.0, tide: LOW_TIDE
+        waves: [], shots: [], things: [], chunks: [], events: []
+        board: [NOBODY; 8], tithe: 0.0, next_relic: 8.0, next_wave: 1, lures: [Lure {}; 5]
+        priest: NOBODY, rite: 0.0, glory: -1.0, risen: .None
+        journal: [], forgotten: 0, age: 1, hall: Hall {}, names_rev: 1, hall_rev: 1
+        first: Vec.filled(CELLS * CELLS + 1, 0u32), ids: Vec.filled(n, 0u32)
+    }
+    for i in 0..n {
+        w.names.push("")
+        w.souls[i].mind.nerve = w.dice.roll()
+        w.souls[i].back = w.dice.between(0.0, 3.0)
+    }
+    w
+}
+
+/// Where the sea lies when nobody is praying, and how far a rite pulls it up.
+pub const LOW_TIDE: f32 = 2.6
+pub const HIGH_TIDE: f32 = 16.2
+/// Radius of the altar.
+pub const ALTAR: f32 = 26.0
+
+pub fn World.name(w: World, id: u32) -> str {
+    if id.to_u64() >= w.souls.len() { return "the tide" }
+    if w.names[id.to_u64()].len() > 0 { w.names[id.to_u64()].clone() } else { demon_name(w.ground.seed, id) }
+}
+
+// Players
+// -------
+
+/// Puts a player in the weakest body no player has.
+pub fn World.join(mut w: World, name: str) -> Option<u32> {
+    let best: Option<u64> = .None
+    let least: f32 = 1000000.0
+    for i in 0..w.souls.len() {
+        if w.souls[i].player { continue }
+        let worth = if w.souls[i].life == Life.Gone { -1.0 } else { w.souls[i].power }
+        if worth < least { least = worth; best = .Some(i) }
+    }
+    let .Some(i) = best else { return .None }
+    let lives = w.souls[i].lives
+    w.souls[i] = Soul { player: true, lives }
+    w.names[i] = tidy(name)
+    w.names_rev = w.names_rev.wrapping_add(1)
+    w.rise(i)
+    .Some(i.to_u32())
+}
+
+/// Leaves the body to a mind of its own. Whoever was about to kill it still can.
+pub fn World.leave(mut w: World, id: u32) {
+    let i = id.to_u64()
+    if i >= w.souls.len() { return }
+    w.souls[i].player = false
+    w.souls[i].mind = Mind { nerve: 0.5 }
+    w.names[i] = ""
+    w.names_rev = w.names_rev.wrapping_add(1)
+}
+
+/// Printable ASCII, at most 16 of it.
+pub fn tidy(name: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if b >= 32 && b < 127 && b != 60 && b != 62 && b != 38 && out.len() < 16 { out.push_byte(b) }
+    }
+    let s = out.to_str() ?? ""
+    let short: view str = s.trim()
+    if short.len() == 0 { "Nameless" } else { "$short" }
+}
+
+// The tick
+// --------
+
+pub fn World.step(mut w: World) {
+    // Viewers are told every second tick, so events live for two.
+    if w.due() { w.events.clear() }
+    w.tick = if w.tick > 4000000000 { 0 } else { w.tick + 1 }
+    w.time += TICK
+    if w.glory >= 0.0 {
+        w.glory += TICK
+        if w.glory > 16.0 { w.again() }
+    }
+    w.sort()
+    if w.tick % 8 == 0 { w.rank() }
+    w.sea()
+    w.move_lures()
+    for i in 0..w.souls.len() { w.live(i) }
+    w.shove()
+    w.fly_waves()
+    w.fly_shots()
+    w.watch_things()
+    w.fall_chunks()
+    w.erode()
+    w.note_ground()
+}
+
+/// Whether this is a tick to tell viewers about.
+pub fn World.due(w: World) -> bool { w.tick % 2 == 0 }
+
+/// A new world on new ground. Everybody starts again.
+priv fn World.again(mut w: World) {
+    let seed = std.rand.splitmix_mix(w.ground.seed + 1)
+    w.ground = Ground.new(seed)
+    w.age += 1
+    w.time = 0.0
+    w.glory = -1.0
+    w.rite = 0.0
+    w.priest = NOBODY
+    w.tithe = 0.0
+    w.tide = LOW_TIDE
+    w.lures = [Lure {}; 5]
+    w.waves.clear()
+    w.shots.clear()
+    w.things.clear()
+    w.chunks.clear()
+    w.forgotten += w.journal.len()
+    w.journal.clear()
+    for s in mut w.souls { s = Soul { player: s.player, lives: s.lives, mind: Mind { nerve: s.mind.nerve }, back: w.dice.between(0.0, 2.0) } }
+}
+
+/// Files every living soul under the cell it stands in.
+priv fn World.sort(mut w: World) {
+    for n in mut w.first { n = 0 }
+    for s in w.souls { if s.up() { w.first[cell_of(s.body.x, s.body.y) + 1] += 1 } }
+    for c in 1..w.first.len() { w.first[c] += w.first[c - 1] }
+    // Filling from the back turns each cell's end into its start.
+    let i = w.souls.len()
+    while i > 0 {
+        i -= 1
+        if !w.souls[i].up() { continue }
+        let c = cell_of(w.souls[i].body.x, w.souls[i].body.y) + 1
+        w.first[c] -= 1
+        w.ids[w.first[c].to_u64()] = i.to_u32()
+    }
+}
+
+@inline
+priv fn cell_of(x: f32, y: f32) -> u64 {
+    std.f32.clamp(y / CELL, 0.0, 127.0).to_u64() * CELLS + std.f32.clamp(x / CELL, 0.0, 127.0).to_u64()
+}
+
+/// Everybody within `r` or so of a point, by grid cell. Callers still measure.
+pub fn World.near(w: World, x: f32, y: f32, r: f32, mut out: Vec<u32>) {
+    out.clear()
+    let x0 = std.f32.clamp((x - r) / CELL, 0.0, 127.0).to_u64()
+    let x1 = std.f32.clamp((x + r) / CELL, 0.0, 127.0).to_u64()
+    let y0 = std.f32.clamp((y - r) / CELL, 0.0, 127.0).to_u64()
+    let y1 = std.f32.clamp((y + r) / CELL, 0.0, 127.0).to_u64()
+    for cy in y0..=y1 {
+        let from = w.first[cy * CELLS + x0 + 1].to_u64()
+        let last = cy * CELLS + x1 + 2
+        let to = if last < w.first.len() { w.first[last].to_u64() } else { w.alive() }
+        for k in from..to { out.push(w.ids[k]) }
+    }
+}
+
+priv fn World.alive(w: World) -> u64 {
+    let n: u64 = 0
+    for s in w.souls { if s.up() { n += 1 } }
+    n
+}
+
+fn World.rank(mut w: World) {
+    let top: [u32; 8] = [NOBODY; 8]
+    let worth: [f32; 8] = [0.0; 8]
+    for i in 0..w.souls.len() {
+        if !w.souls[i].up() { continue }
+        let p = w.souls[i].power
+        if p <= worth[7] { continue }
+        let k: u64 = 7
+        while k > 0 && worth[k - 1] < p {
+            worth[k] = worth[k - 1]
+            top[k] = top[k - 1]
+            k -= 1
+        }
+        worth[k] = p
+        top[k] = i.to_u32()
+    }
+    w.board = top
+}
+
+/// The ground drinks. Thin layers vanish and hills stay.
+priv fn World.erode(mut w: World) {
+    for _ in 0..w.souls.len() / 14 {
+        let i = w.dice.below(SIDE * SIDE)
+        let _ = w.ground.pluck(i)
+    }
+}
+
+/// Remembers which columns changed, for viewers who haven't heard: each once, tile by tile.
+priv fn World.note_ground(mut w: World) {
+    if !w.due() { return }
+    let keys: Vec<u64> = []
+    for i in w.ground.dirty { keys.push((tile_of(i.to_u64()) << 32) | i.to_u64()) }
+    keys.sort()
+    for k in keys { w.journal.push((k & 0xffff_ffff).to_u32()) }
+    w.ground.settle()
+    if w.journal.len() > 200000 {
+        let keep: Vec<u32> = []
+        for k in 100000..w.journal.len() { keep.push(w.journal[k]) }
+        w.journal = move keep
+        w.forgotten += 100000
+    }
+}
+
+// The sea and the rite
+// --------------------
+
+fn World.sea(mut w: World) {
+    // Every few minutes the sea breathes in: low ground drowns, and pushes everyone together.
+    let breath = std.f32.max(std.f32.sin(w.time * 0.0175) - 0.72, 0.0) * 13.0
+    let goal = LOW_TIDE + std.f32.max(breath, (HIGH_TIDE - LOW_TIDE) * w.rite / RITE_SECS)
+    w.tide += std.f32.clamp(goal - w.tide, -0.8 * TICK, 0.6 * TICK)
+
+    if w.glory >= 0.0 { return }
+    // The strongest player with enough blood on the altar prays.
+    let who = NOBODY
+    let most = GODHOOD
+    let holding = w.priest != NOBODY && w.on_altar(w.priest) && w.souls[w.priest.to_u64()].power > GODHOOD * 0.5
+    if holding { who = w.priest } else {
+        for id in w.board {
+            if id == NOBODY || !w.souls[id.to_u64()].player || !w.on_altar(id) { continue }
+            if w.souls[id.to_u64()].power >= most { most = w.souls[id.to_u64()].power; who = id }
+        }
+    }
+    if who != w.priest && who != NOBODY { w.rite = 0.0 }
+    if who == NOBODY {
+        w.rite = std.f32.max(w.rite - 3.0 * TICK, 0.0)
+        w.priest = NOBODY
+        return
+    }
+    w.priest = who
+    w.rite += TICK
+    if w.rite < RITE_SECS { return }
+    let i = who.to_u64()
+    w.souls[i].rank = GOD
+    w.souls[i].scale = 9.0
+    w.souls[i].begin(MOULT)
+    w.glory = 0.0
+    w.risen = .Some(Ascent {
+        name: w.name(who), secs: (w.time - w.souls[i].born).to_u64(), kills: w.souls[i].kills, souls: w.souls.len(), blood: w.souls[i].best
+    })
+    let b = w.souls[i].body
+    w.events.push(Event { kind: E_MOULT, a: who, x: b.x, y: b.y, z: b.z, f: GOD.to_f32() })
+}
+
+/// One lure is always the altar. The others wander.
+priv fn World.move_lures(mut w: World) {
+    for k in 1..5u64 {
+        w.lures[k].left -= TICK
+        if w.lures[k].left > 0.0 && step_height(w.ground.top, w.lures[k].x, w.lures[k].y) > w.tide { continue }
+        let (x, y) = w.somewhere(3)
+        w.lures[k] = Lure { x, y, left: w.dice.between(100.0, 280.0) }
+    }
+}
+
+priv fn World.on_altar(w: World, id: u32) -> bool {
+    let s = w.souls[id.to_u64()]
+    let dx = s.body.x - WORLD / 2.0
+    let dy = s.body.y - WORLD / 2.0
+    s.up() && dx * dx + dy * dy < ALTAR * ALTAR
+}
+
+/// Once, when somebody has become a god.
+pub fn World.ascent(mut w: World) -> Option<Ascent> { std.mem.replace(mut w.risen, .None) }
+
+pub fn World.show_hall(mut w: World, move h: Hall) {
+    w.hall = move h
+    w.hall_rev = w.hall_rev.wrapping_add(1)
+}
+
+// One soul
+// --------
+
+priv fn World.live(mut w: World, i: u64) {
+    match w.souls[i].life {
+        .Gone => {
+            w.souls[i].back -= TICK
+            if w.souls[i].back <= 0.0 && w.glory < 0.0 { w.rise(i) }
+            return
+        }
+        .Rising => {
+            w.souls[i].act_t += TICK
+            if w.souls[i].act_t > 0.9 { w.souls[i].life = .Alive; w.souls[i].begin(IDLE) }
+            return
+        }
+        .Dying => {
+            w.souls[i].act_t += TICK
+            if w.souls[i].act_t > 1.7 { w.crumble(i) }
+            return
+        }
+        .Alive => ()
+    }
+    if !w.souls[i].player { w.think(i) }
+    w.cool(i)
+    w.act(i)
+    // A press shorter than a tick still counts once.
+    w.souls[i].want.buttons = w.souls[i].held
+    let s = w.souls[i]
+    let b = s.body
+    step_body(mut b, s.want, w.ground.top, s.scale, s.haste(), s.act, TICK)
+    w.souls[i].body = b
+    // Wading is safe up to the waist. The big wade deeper.
+    if w.tide > b.z + 0.95 * s.scale && w.glory < 0.0 {
+        w.souls[i].hp -= s.max_hp() * 0.16 * TICK
+        w.souls[i].quiet = 0.0
+        if w.souls[i].hp <= 0.0 { w.kill(i, NOBODY) }
+    }
+}
+
+priv fn World.cool(mut w: World, i: u64) {
+    let s = w.souls[i]
+    s.act_t += TICK
+    s.cool_wave = std.f32.max(s.cool_wave - TICK, 0.0)
+    s.cool_slam = std.f32.max(s.cool_slam - TICK, 0.0)
+    s.cool_dash = std.f32.max(s.cool_dash - TICK, 0.0)
+    s.guard = std.f32.max(s.guard - TICK, 0.0)
+    s.frenzy = std.f32.max(s.frenzy - TICK, 0.0)
+    s.scar = std.f32.max(s.scar - TICK, 0.0)
+    s.quiet += TICK
+    if s.quiet > 4.0 { s.hp = std.f32.min(s.hp + s.max_hp() * 0.05 * TICK, s.max_hp()) }
+    // Hiding makes it hungrier.
+    let burnt = hunger_of(s.power) * TICK * (if s.quiet > 15.0 { 4.0 } else { 1.0 })
+    s.power -= burnt
+    s.scale = chase(s.scale, scale_of(s.power, s.rank), 3.0, TICK)
+    // The shrunken hold less.
+    s.hp = std.f32.min(s.hp, s.max_hp())
+    // Old grudges fade.
+    if s.quiet > 8.0 { for k in 0..6u64 { s.grudges[k].dealt = s.grudges[k].dealt * 0.99 } }
+    w.souls[i] = s
+    w.tithe += burnt
+    // A great demon burns whoever stands too close.
+    if s.rank >= RANK_AURA && (w.tick.to_u64() + i) % 6 == 0 {
+        let near: Vec<u32> = []
+        let r = 1.6 * s.scale
+        w.near(s.body.x, s.body.y, r, mut near)
+        for id in near {
+            if id.to_u64() == i { continue }
+            let o = w.souls[id.to_u64()]
+            if far(s.body, o.body) < r && o.rank < s.rank { w.hurt(id.to_u64(), i.to_u32(), 5.0 * s.scale, 0.0, 0.0, 0.0) }
+        }
+    }
+}
+
+/// Seconds each thing takes.
+pub fn act_secs(act: u8, scale: f32) -> f32 {
+    match act {
+        SWING => swing_of(scale)
+        WAVE => 0.55
+        LEAP => 2.5
+        SLAM => 0.45
+        DASH => 0.26
+        STUN => 1.2
+        THROW => 0.4
+        MOULT => 1.3
+        _ => 1000000.0
+    }
+}
+
+priv fn World.act(mut w: World, i: u64) {
+    let s = w.souls[i]
+    let b = s.want.buttons
+    if s.act != IDLE {
+        // The blow lands part of the way in.
+        if s.act == SWING && !s.struck && s.act_t > 0.4 * swing_of(s.scale) { w.souls[i].struck = true; w.cleave(i) }
+        if s.act == WAVE && !s.struck && s.act_t > 0.25 { w.souls[i].struck = true; w.loose(i) }
+        if s.act == THROW && !s.struck && s.act_t > 0.15 { w.souls[i].struck = true; w.use_relic(i) }
+        if s.act == MOULT && !s.struck && s.act_t > 0.7 { w.souls[i].struck = true; w.burst(i) }
+        if s.act == LEAP && s.act_t > 0.2 && !s.body.air { w.souls[i].begin(SLAM); w.quake(i) }
+        if w.souls[i].act == s.act && s.act_t > act_secs(s.act, s.scale) { w.souls[i].begin(IDLE) }
+        return
+    }
+    if b & B_RELIC != 0 && s.relic != NOTHING {
+        w.souls[i].begin(THROW)
+    } else if b & B_SLAM != 0 && s.rank >= RANK_SLAM && s.cool_slam <= 0.0 {
+        w.souls[i].begin(LEAP)
+        w.souls[i].cool_slam = 6.0
+        w.souls[i].body.vz = 11.0 + 0.8 * s.scale
+        w.souls[i].body.vx += s.want.mx * 6.0
+        w.souls[i].body.vy += s.want.my * 6.0
+        w.souls[i].body.air = true
+    } else if b & B_WAVE != 0 && s.rank >= RANK_WAVE && s.cool_wave <= 0.0 {
+        w.souls[i].begin(WAVE)
+        w.souls[i].cool_wave = 2.4
+    } else if b & B_DASH != 0 && s.cool_dash <= 0.0 {
+        w.souls[i].begin(DASH)
+        w.souls[i].cool_dash = 2.2
+        w.souls[i].guard = std.f32.max(s.guard, 0.18)
+        let still = s.want.mx * s.want.mx + s.want.my * s.want.my < 0.05
+        let (sin, cos) = std.f32.sin_cos(s.want.yaw)
+        let go = speed_of(s.scale) * 2.9
+        w.souls[i].body.vx = (if still { cos } else { s.want.mx }) * go
+        w.souls[i].body.vy = (if still { sin } else { s.want.my }) * go
+    } else if b & B_SWING != 0 {
+        w.souls[i].begin(SWING)
+    }
+    if b & B_JUMP != 0 && !w.souls[i].body.air && w.souls[i].act != LEAP {
+        w.souls[i].body.vz = leap_of(s.scale)
+        w.souls[i].body.air = true
+    }
+}
+
+pub fn far(a: Body, b: Body) -> f32 { std.f32.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)) }
+
+/// The axe comes round: everybody in front and in reach.
+priv fn World.cleave(mut w: World, i: u64) {
+    let s = w.souls[i]
+    let (sin, cos) = std.f32.sin_cos(s.body.yaw)
+    let reach = reach_of(s.scale)
+    let near: Vec<u32> = []
+    w.near(s.body.x, s.body.y, reach + 4.0, mut near)
+    let bite = bite_of(s.scale) * (if s.frenzy > 0.0 { 1.4 } else { 1.0 })
+    for id in near {
+        let v = id.to_u64()
+        if v == i { continue }
+        let o = w.souls[v]
+        let d = far(s.body, o.body)
+        if d > reach + girth_of(o.scale) { continue }
+        if o.body.z > s.body.z + 2.2 * s.scale + 0.8 || s.body.z > o.body.z + 2.0 * o.scale + 0.8 { continue }
+        let ahead = ((o.body.x - s.body.x) * cos + (o.body.y - s.body.y) * sin) / std.f32.max(d, 0.01)
+        if ahead < 0.25 && d > girth_of(s.scale) + girth_of(o.scale) { continue }
+        // Two axes meeting: neither gets through whole.
+        let parry = o.act == SWING && !o.struck && o.scale > s.scale * 0.6 && w.dice.roll() < 0.35
+        let push = 5.0 * s.scale
+        w.hurt(v, i.to_u32(), if parry { bite * 0.3 } else { bite }, cos * push, sin * push, 1.5)
+        if parry { w.events.push(Event { kind: E_CLANG, a: i.to_u32(), b: id, x: o.body.x, y: o.body.y, z: o.body.z + o.scale }) }
+    }
+}
+
+/// A blood wave leaves the blade. It costs a little of what it is made of.
+priv fn World.loose(mut w: World, i: u64) {
+    let s = w.souls[i]
+    let price = std.f32.min(0.5 + s.power * 0.012, 30.0)
+    w.souls[i].power = std.f32.max(s.power - price, 0.0)
+    w.tithe += price
+    // Horrors and above fan them out.
+    let fan: i64 = if s.rank >= TITAN { 2 } else if s.rank >= HORROR { 1 } else { 0 }
+    for k in -fan..=fan {
+        let yaw = s.body.yaw + k.to_f32() * 0.30
+        let (sin, cos) = std.f32.sin_cos(yaw)
+        let v = Wave {
+            id: w.next_wave, owner: i.to_u32()
+            x: s.body.x + cos * s.scale, y: s.body.y + sin * s.scale, z: s.body.z + 0.9 * s.scale, dx: cos, dy: sin
+            half: 1.0 + 0.95 * s.scale, left: 9.0 + 7.5 * s.scale, bite: bite_of(s.scale) * 1.15, speed: 21.0 + 2.0 * s.scale
+        }
+        w.next_wave = if w.next_wave > 4000000000 { 1 } else { w.next_wave + 1 }
+        w.events.push(Event { kind: E_WAVE, a: i.to_u32(), b: v.id, x: v.x, y: v.y, z: v.z, f: yaw, g: v.half })
+        w.waves.push(v)
+    }
+}
+
+/// A great demon lands. The ground remembers.
+priv fn World.quake(mut w: World, i: u64) {
+    let s = w.souls[i]
+    let r = 2.5 + 1.9 * s.scale
+    w.blast(i.to_u32(), s.body.x, s.body.y, s.body.z, r, bite_of(s.scale) * 1.25, 9.0 + s.scale, i)
+    w.events.push(Event { kind: E_SLAM, a: i.to_u32(), x: s.body.x, y: s.body.y, z: s.body.z, f: r })
+}
+
+/// A skin comes off: everybody near is thrown back.
+priv fn World.burst(mut w: World, i: u64) {
+    let s = w.souls[i]
+    w.blast(i.to_u32(), s.body.x, s.body.y, s.body.z, 4.0 + 1.4 * s.scale, 12.0 * s.scale, 13.0, i)
+}
+
+/// Hurts and throws everybody within `r` but `spare`, and digs a hole in the dead.
+priv fn World.blast(mut w: World, by: u32, x: f32, y: f32, z: f32, r: f32, bite: f32, push: f32, spare: u64) {
+    let near: Vec<u32> = []
+    w.near(x, y, r + 3.0, mut near)
+    for id in near {
+        let v = id.to_u64()
+        if v == spare { continue }
+        let o = w.souls[v]
+        let dx = o.body.x - x
+        let dy = o.body.y - y
+        let d = std.f32.sqrt(dx * dx + dy * dy)
+        if d > r + girth_of(o.scale) || std.f32.abs(o.body.z - z) > r { continue }
+        let k = 1.0 - 0.6 * std.f32.min(d / r, 1.0)
+        let n = push * k * 2.2 / std.f32.max(d, 0.4)
+        w.hurt(v, by, bite * k, dx * n, dy * n, push * k)
+    }
+    w.dig(x, y, z, r * 0.62)
+}
+
+/// Throws the dead out of a bowl of radius `r`.
+priv fn World.dig(mut w: World, x: f32, y: f32, z: f32, r: f32) {
+    let reach = std.f32.ceil(r / VOX)
+    let n = reach.to_i64()
+    for oy in -n..=n {
+        for ox in -n..=n {
+            let dx = ox.to_f32() * VOX
+            let dy = oy.to_f32() * VOX
+            let d2 = dx * dx + dy * dy
+            if d2 >= r * r { continue }
+            let px = x + dx
+            let py = y + dy
+            if px < 1.0 || py < 1.0 || px > WORLD - 1.0 || py > WORLD - 1.0 { continue }
+            let i = column(px, py)
+            let floor = z + 0.4 - std.f32.sqrt(r * r - d2) * 0.75
+            for _ in 0..14u64 {
+                if w.ground.top[i].to_f32() * VOX <= floor { break }
+                let .Some(kind) = w.ground.pluck(i) else { break }
+                w.toss(px, py, w.ground.top[i].to_f32() * VOX + 0.5, dx, dy, kind)
+            }
+        }
+    }
+}
+
+/// Sends a voxel flying away from a blast. When too many fly already, it lands at once.
+priv fn World.toss(mut w: World, x: f32, y: f32, z: f32, dx: f32, dy: f32, kind: u8) {
+    let out = w.dice.between(1.0, 3.4)
+    let c = Chunk {
+        x, y, z, vx: dx * out + w.dice.between(-2.5, 2.5), vy: dy * out + w.dice.between(-2.5, 2.5), vz: w.dice.between(5.0, 14.0), kind
+    }
+    if w.chunks.len() < 6000 { w.chunks.push(c); return }
+    let i = column(x + c.vx, y + c.vy)
+    w.ground.drop(i, kind, mut w.dice)
+}
+
+priv fn World.fall_chunks(mut w: World) {
+    let i: u64 = 0
+    while i < w.chunks.len() {
+        let c = w.chunks[i]
+        c.vz -= 26.0 * TICK
+        c.x = std.f32.clamp(c.x + c.vx * TICK, 1.0, WORLD - 1.0)
+        c.y = std.f32.clamp(c.y + c.vy * TICK, 1.0, WORLD - 1.0)
+        c.z += c.vz * TICK
+        if c.z <= step_height(w.ground.top, c.x, c.y) {
+            w.ground.drop(column(c.x, c.y), c.kind, mut w.dice)
+            let last = w.chunks.len() - 1
+            w.chunks[i] = w.chunks[last]
+            w.chunks.truncate(last)
+            continue
+        }
+        w.chunks[i] = c
+        i += 1
+    }
+}
+
+// Hurting, dying, drinking
+// ------------------------
+
+/// `(kx, ky, kz)` throws the victim, less the bigger it is.
+priv fn World.hurt(mut w: World, v: u64, by: u32, amount: f32, kx: f32, ky: f32, kz: f32) {
+    let o = w.souls[v]
+    if !o.up() || o.guard > 0.0 || o.act == MOULT || w.glory >= 0.0 { return }
+    o.hp -= amount
+    o.quiet = 0.0
+    if by != NOBODY { o.remember(by, amount) }
+    let heft = o.scale * o.scale
+    o.body.vx += kx / heft
+    o.body.vy += ky / heft
+    if kz / heft > 1.2 { o.body.vz += kz / heft; o.body.air = true }
+    // Being hit by something much bigger knocks the wind out.
+    if amount > o.max_hp() * 0.45 && o.act != STUN && o.hp > 0.0 { o.begin(STUN); o.act_t = 0.8 }
+    w.souls[v] = o
+    if w.events.len() < 4000 {
+        w.events.push(Event { kind: E_HIT, a: by, b: v.to_u32(), x: o.body.x, y: o.body.y, z: o.body.z + o.scale, f: amount, g: o.scale })
+    }
+    if o.hp <= 0.0 { w.kill(v, by) }
+}
+
+/// The victim's blood goes to everyone who drew it, by how much they drew. The god takes his part.
+fn World.kill(mut w: World, v: u64, by: u32) {
+    let o = w.souls[v]
+    if o.life != Life.Alive { return }
+    w.souls[v].life = .Dying
+    w.souls[v].begin(DEATH)
+    w.souls[v].killer = by
+    w.souls[v].back = if o.player { 2.5 } else { w.dice.between(0.5, 3.0) }
+    let blood = 1.0 + o.power
+    let lost = blood * tithe_of(o.power)
+    let total: f32 = 0.0
+    for g in o.grudges { if g.dealt > 0.0 && g.who != NOBODY && w.souls[g.who.to_u64()].up() { total += g.dealt } }
+    if total <= 0.0 { lost = blood }
+    w.tithe += lost
+    w.events.push(Event { kind: E_KILL, a: by, b: v.to_u32(), x: o.body.x, y: o.body.y, z: o.body.z, f: o.power, g: o.scale })
+    if by != NOBODY && w.souls[by.to_u64()].up() { w.souls[by.to_u64()].kills += 1 }
+    if total <= 0.0 { return }
+    for g in o.grudges {
+        if g.dealt <= 0.0 || g.who == NOBODY || !w.souls[g.who.to_u64()].up() { continue }
+        let part = (blood - lost) * g.dealt / total
+        w.events.push(Event { kind: E_DRINK, a: g.who, b: v.to_u32(), x: o.body.x, y: o.body.y, z: o.body.z + 0.8 * o.scale, f: part })
+        w.drink(g.who.to_u64(), part)
+    }
+}
+
+fn World.drink(mut w: World, i: u64, part: f32) {
+    let s = w.souls[i]
+    let hurt = s.hp / s.max_hp()
+    s.power += part
+    s.best = std.f32.max(s.best, s.power)
+    let rank = rank_of(s.power)
+    let grown = scale_of(s.power, std.num.max(rank, s.rank))
+    // Fresh blood closes wounds, the more of it for its size the better.
+    let heal = std.f32.min(0.10 + 0.8 * part / (s.power + 1.0), 0.6)
+    s.hp = std.f32.min(hurt + heal, 1.0) * health_of(s.scale)
+    if rank > s.rank && s.life == Life.Alive {
+        s.rank = rank
+        s.scale = grown
+        s.hp = health_of(grown)
+        s.begin(MOULT)
+        w.events.push(Event { kind: E_MOULT, a: i.to_u32(), x: s.body.x, y: s.body.y, z: s.body.z, f: rank.to_f32() })
+    }
+    w.souls[i] = s
+}
+
+/// What is left of a body falls to the ground and stays.
+priv fn World.crumble(mut w: World, i: u64) {
+    let s = w.souls[i]
+    let n = std.f32.clamp(9.0 * std.f32.pow(s.scale, 2.3), 9.0, 700.0).to_u64()
+    for _ in 0..n {
+        let r = girth_of(s.scale) * 1.6 * std.f32.sqrt(w.dice.roll())
+        let (sin, cos) = std.f32.sin_cos(w.dice.between(0.0, std.f32.TAU))
+        let k = w.dice.roll()
+        let kind = if k < 0.5 { FLESH } else if k < 0.8 { BONE } else { GORE }
+        w.ground.drop(column(s.body.x + r * cos, s.body.y + r * sin), kind, mut w.dice)
+    }
+    w.events.push(Event { kind: E_ROT, a: i.to_u32(), x: s.body.x, y: s.body.y, z: s.body.z, f: s.scale })
+    w.souls[i].life = .Gone
+}
+
+/// Claws a soul back out of the ground, on dry land and away from titans.
+priv fn World.rise(mut w: World, i: u64) {
+    let (x, y) = w.somewhere(if w.souls[i].player { 14 } else { 4 })
+    let old = w.souls[i]
+    let z = height(w.ground.top, x, y)
+    let yaw = w.dice.between(-3.1, 3.1)
+    let mind = Mind { nerve: w.dice.roll(), hunter: w.dice.roll() < 0.22, side: if w.dice.roll() < 0.5 { 1.0 } else { -1.0 }, gx: x, gy: y }
+    w.souls[i] = Soul {
+        life: .Rising, act: BIRTH, body: Body { x, y, z, yaw }, want: Want { yaw }, player: old.player
+        guard: if old.player { 3.2 } else { 1.5 }, mind, born: w.time, lives: old.lives.wrapping_add(1), killer: old.killer
+        // Some demons were somebody before.
+        power: if old.player { 0.0 } else { std.f32.pow(w.dice.roll(), 6.0) * 9.0 }
+    }
+    w.souls[i].rank = rank_of(w.souls[i].power)
+    w.souls[i].scale = scale_of(w.souls[i].power, w.souls[i].rank)
+    w.souls[i].hp = health_of(w.souls[i].scale)
+}
+
+/// The driest, safest of a few random places.
+priv fn World.somewhere(mut w: World, tries: u64) -> (f32, f32) {
+    let bx = WORLD / 2.0 + 30.0
+    let by = WORLD / 2.0
+    let best: f32 = -1000000.0
+    for _ in 0..tries {
+        let r = 226.0 * std.f32.sqrt(w.dice.roll())
+        let (sin, cos) = std.f32.sin_cos(w.dice.between(0.0, std.f32.TAU))
+        let x = WORLD / 2.0 + r * cos
+        let y = WORLD / 2.0 + r * sin
+        let z = step_height(w.ground.top, x, y)
+        let score = std.f32.min(z - w.tide - 1.0, 0.0) * 100.0
+        // Not on top of a spire.
+        score -= std.f32.max(z - 19.0, 0.0) * 6.0
+        for id in w.board {
+            if id == NOBODY || w.souls[id.to_u64()].rank < DEVIL { continue }
+            let o = w.souls[id.to_u64()].body
+            let d = std.f32.sqrt((o.x - x) * (o.x - x) + (o.y - y) * (o.y - y))
+            score += std.f32.min(d, 90.0) * 0.3
+        }
+        if score > best { best = score; bx = x; by = y }
+    }
+    (bx, by)
+}
+
+/// Bodies don't share space. The big push the small aside.
+priv fn World.shove(mut w: World) {
+    let near: Vec<u32> = []
+    for i in 0..w.souls.len() {
+        if !w.souls[i].up() { continue }
+        let s = w.souls[i]
+        let r = girth_of(s.scale)
+        w.near(s.body.x, s.body.y, r + 0.45, mut near)
+        for id in near {
+            let v = id.to_u64()
+            if v == i { continue }
+            let o = w.souls[v]
+            // The bigger of two does the pushing, so that each pair is handled once.
+            if o.scale > s.scale || (o.scale == s.scale && v < i) { continue }
+            let dx = o.body.x - s.body.x
+            let dy = o.body.y - s.body.y
+            let touch = r + girth_of(o.scale)
+            let d2 = dx * dx + dy * dy
+            if d2 >= touch * touch || std.f32.abs(o.body.z - s.body.z) > 2.0 * s.scale { continue }
+            let d = std.f32.sqrt(d2)
+            let ux = if d > 0.01 { dx / d } else { 1.0 }
+            let uy = if d > 0.01 { dy / d } else { 0.0 }
+            let ms = s.scale * s.scale * s.scale
+            let mo = o.scale * o.scale * o.scale
+            let gap = std.f32.min(touch - d, 0.35)
+            w.nudge(v, ux * gap * ms / (ms + mo), uy * gap * ms / (ms + mo))
+            w.nudge(i, -ux * gap * mo / (ms + mo), -uy * gap * mo / (ms + mo))
+        }
+    }
+}
+
+/// Moves a body a little, unless there is a wall.
+priv fn World.nudge(mut w: World, i: u64, dx: f32, dy: f32) {
+    let b = w.souls[i].body
+    let x = std.f32.clamp(b.x + dx, 4.0, WORLD - 4.0)
+    let y = std.f32.clamp(b.y + dy, 4.0, WORLD - 4.0)
+    if step_height(w.ground.top, x, y) > b.z + climb_of(w.souls[i].scale) { return }
+    w.souls[i].body.x = x
+    w.souls[i].body.y = y
+}
+
+// Things in the air
+// -----------------
+
+priv fn World.fly_waves(mut w: World) {
+    let near: Vec<u32> = []
+    let k: u64 = 0
+    while k < w.waves.len() {
+        let v = w.waves[k]
+        let go = v.speed * TICK
+        v.x += v.dx * go
+        v.y += v.dy * go
+        v.left -= go
+        // It rides over the ground, and shaves what sticks up.
+        let floor = height(w.ground.top, v.x, v.y) + 0.8
+        v.z = if floor > v.z { v.z + std.f32.min(floor - v.z, 0.9) } else { std.f32.max(floor, v.z - 3.0 * TICK) }
+        if v.left <= 0.0 || v.x < 3.0 || v.y < 3.0 || v.x > WORLD - 3.0 || v.y > WORLD - 3.0 || floor > v.z + 2.5 + v.half {
+            let last = w.waves.len() - 1
+            w.waves[k] = w.waves[last]
+            w.waves.truncate(last)
+            continue
+        }
+        w.waves[k] = v
+        k += 1
+        for _ in 0..3u64 {
+            let side = w.dice.between(-v.half, v.half)
+            let px = v.x - v.dy * side
+            let py = v.y + v.dx * side
+            let i = column(px, py)
+            if w.ground.top[i].to_f32() * VOX < v.z - 0.6 { continue }
+            if w.ground.pluck(i) is .Some(kind) { w.toss(px, py, v.z + 0.5, v.dx * 2.0, v.dy * 2.0, kind) }
+        }
+        w.near(v.x, v.y, v.half + 3.0, mut near)
+        for id in near {
+            let i = id.to_u64()
+            let o = w.souls[i]
+            if id == v.owner || o.last_wave == v.id { continue }
+            let dx = o.body.x - v.x
+            let dy = o.body.y - v.y
+            let ahead = dx * v.dx + dy * v.dy
+            let side = dy * v.dx - dx * v.dy
+            let r = girth_of(o.scale)
+            if std.f32.abs(ahead) > go + r + 0.3 || std.f32.abs(side) > v.half + r { continue }
+            if o.body.z > v.z + 0.5 * v.half || o.body.z + 2.1 * o.scale < v.z - 0.8 { continue }
+            w.souls[i].last_wave = v.id
+            w.hurt(i, v.owner, v.bite, v.dx * 9.0 * v.half, v.dy * 9.0 * v.half, 4.0)
+        }
+    }
+}
+
+fn World.fly_shots(mut w: World) {
+    let k: u64 = 0
+    while k < w.shots.len() {
+        let v = w.shots[k]
+        v.life -= TICK
+        let done = v.life <= 0.0
+        if v.kind == NAIL {
+            let goal = NOBODY
+            for id in w.board { if id != NOBODY && id != v.owner && w.souls[id.to_u64()].scar <= 0.0 { goal = id; break } }
+            if goal == NOBODY { done = true } else {
+                let o = w.souls[goal.to_u64()]
+                let dx = o.body.x - v.x
+                let dy = o.body.y - v.y
+                let dz = o.body.z + 1.2 * o.scale - v.z
+                let d = std.f32.sqrt(dx * dx + dy * dy + dz * dz)
+                // High over the field first, then down.
+                let lift = if dx * dx + dy * dy > 900.0 { std.f32.max(34.0 - v.z, 0.0) * 0.5 } else { 0.0 }
+                let speed: f32 = 46.0
+                v.vx = chase(v.vx, dx / d * speed, 5.0, TICK)
+                v.vy = chase(v.vy, dy / d * speed, 5.0, TICK)
+                v.vz = chase(v.vz, dz / d * speed + lift, 5.0, TICK)
+                if d < 1.6 + girth_of(o.scale) + 1.5 { w.nailed(goal.to_u64(), v); done = true }
+            }
+        } else {
+            v.vz -= 20.0 * TICK
+        }
+        v.x = std.f32.clamp(v.x + v.vx * TICK, 2.0, WORLD - 2.0)
+        v.y = std.f32.clamp(v.y + v.vy * TICK, 2.0, WORLD - 2.0)
+        v.z += v.vz * TICK
+        if v.kind == SKULL && (done || v.z <= height(w.ground.top, v.x, v.y) + 0.2) {
+            done = true
+            w.events.push(Event { kind: E_BOOM, a: v.owner, x: v.x, y: v.y, z: v.z, f: 8.0 })
+            w.skull(v)
+        }
+        if done {
+            let last = w.shots.len() - 1
+            w.shots[k] = w.shots[last]
+            w.shots.truncate(last)
+            continue
+        }
+        w.shots[k] = v
+        k += 1
+    }
+}
+
+/// The bigger they are, the more a skull takes.
+priv fn World.skull(mut w: World, v: Shot) {
+    let near: Vec<u32> = []
+    w.near(v.x, v.y, 11.0, mut near)
+    for id in near {
+        let o = w.souls[id.to_u64()]
+        if id == v.owner || o.scale < 1.6 { continue }
+        let dx = o.body.x - v.x
+        let dy = o.body.y - v.y
+        if std.f32.sqrt(dx * dx + dy * dy) < 8.0 + girth_of(o.scale) { w.hurt(id.to_u64(), v.owner, o.max_hp() * 0.2, 0.0, 0.0, 0.0) }
+    }
+    w.blast(v.owner, v.x, v.y, v.z, 8.0, 85.0, 13.0, v.owner.to_u64())
+}
+
+/// Tears a fifth of the leader's blood out. Whoever is near drinks it, and the thrower wherever it is.
+fn World.nailed(mut w: World, i: u64, v: Shot) {
+    let s = w.souls[i]
+    if !s.up() || s.guard > 0.0 { return }
+    // A nail can be struck out of the air by whoever sees it coming.
+    let swung = s.act_t / swing_of(s.scale)
+    if s.act == SWING && swung > 0.2 && swung < 0.7 {
+        w.events.push(Event { kind: E_CLANG, a: i.to_u32(), b: v.owner, x: v.x, y: v.y, z: v.z, g: s.scale })
+        return
+    }
+    let torn = s.power * 0.2
+    w.souls[i].scar = 60.0
+    w.souls[i].power -= torn
+    w.events.push(Event { kind: E_NAILED, a: v.owner, b: i.to_u32(), x: s.body.x, y: s.body.y, z: s.body.z + s.scale, f: torn, g: s.scale })
+    let near: Vec<u32> = []
+    let drinkers: Vec<u32> = []
+    w.near(s.body.x, s.body.y, 24.0, mut near)
+    for id in near { if id.to_u64() != i && id != v.owner && far(w.souls[id.to_u64()].body, s.body) < 24.0 { drinkers.push(id) } }
+    // Half is lost, as blood torn from the great always is.
+    let kept = torn * (1.0 - tithe_of(s.power))
+    w.tithe += torn - kept
+    let share = kept * 0.6 / std.num.max(drinkers.len(), 1).to_f32()
+    for id in drinkers {
+        w.events.push(Event { kind: E_DRINK, a: id, b: i.to_u32(), x: s.body.x, y: s.body.y, z: s.body.z + s.scale, f: share })
+        w.drink(id.to_u64(), share)
+    }
+    if v.owner.to_u64() < w.souls.len() && w.souls[v.owner.to_u64()].up() { w.drink(v.owner.to_u64(), kept * 0.4) }
+    w.hurt(i, v.owner, s.max_hp() * 0.3, 0.0, 0.0, 0.0)
+    if w.souls[i].up() { w.souls[i].begin(STUN) }
+}
+
+// Relics
+// ------
+
+/// Whether a demon is weak enough to touch a relic: small, and nowhere near the leader.
+pub fn World.humble(w: World, i: u64) -> bool {
+    let top = if w.board[0] == NOBODY { 0.0 } else { w.souls[w.board[0].to_u64()].power }
+    w.souls[i].rank <= DEVIL && w.souls[i].power < std.f32.max(top * 0.3, 8.0)
+}
+
+priv fn World.watch_things(mut w: World) {
+    w.next_relic -= TICK
+    // Blood the god has taken buys relics; a few come anyway.
+    let most = 24 + w.souls.len() / 60
+    let price = 45.0 * std.f32.max(w.souls.len().to_f32() / 1000.0, 1.0)
+    if (w.next_relic <= 0.0 || w.tithe > price) && w.things.len() < most {
+        w.next_relic = 9.0
+        w.tithe = std.f32.max(w.tithe - price, 0.0)
+        let (x, y) = w.somewhere(10)
+        let k = w.dice.roll()
+        let kind = if k < 0.2 { NAIL } else if k < 0.5 { MAW } else if k < 0.84 { SKULL } else { HORN }
+        w.things.push(Thing { kind, owner: NOBODY, x, y, wait: 0.0, life: 90.0, laid: false })
+    }
+    w.tithe = std.f32.min(w.tithe, 2000.0)
+    let near: Vec<u32> = []
+    let k: u64 = 0
+    while k < w.things.len() {
+        let v = w.things[k]
+        v.life -= TICK
+        v.wait = std.f32.max(v.wait - TICK, 0.0)
+        let gone = v.life <= 0.0 || step_height(w.ground.top, v.x, v.y) < w.tide - 0.5
+        if !gone && v.wait <= 0.0 {
+            w.near(v.x, v.y, 4.0, mut near)
+            for id in near {
+                let i = id.to_u64()
+                let s = w.souls[i]
+                let dx = s.body.x - v.x
+                let dy = s.body.y - v.y
+                let d = std.f32.sqrt(dx * dx + dy * dy)
+                if v.laid {
+                    // A maw ignores the small, and whoever laid it.
+                    if id == v.owner || s.scale < 1.55 || d > 1.0 + girth_of(s.scale) || s.body.air { continue }
+                    w.events.push(Event { kind: E_MAW, a: v.owner, b: id, x: v.x, y: v.y, z: s.body.z, f: s.scale })
+                    w.hurt(i, v.owner, s.max_hp() * 0.28, 0.0, 0.0, 0.0)
+                    // Three more seconds than an ordinary stun.
+                    if w.souls[i].up() { w.souls[i].begin(STUN); w.souls[i].act_t = -2.4 }
+                    gone = true
+                    break
+                }
+                if d > 1.5 || s.relic != NOTHING || !w.humble(i) { continue }
+                w.souls[i].relic = v.kind
+                w.events.push(Event { kind: E_PICK, a: id, x: v.x, y: v.y, z: s.body.z + 1.0, f: v.kind.to_f32() })
+                gone = true
+                break
+            }
+        }
+        if gone {
+            let last = w.things.len() - 1
+            w.things[k] = w.things[last]
+            w.things.truncate(last)
+            continue
+        }
+        w.things[k] = v
+        k += 1
+    }
+}
+
+priv fn World.use_relic(mut w: World, i: u64) {
+    let s = w.souls[i]
+    let kind = s.relic
+    w.souls[i].relic = NOTHING
+    let (sin, cos) = std.f32.sin_cos(s.body.yaw)
+    let me = i.to_u32()
+    match kind {
+        NAIL => w.shots.push(Shot { kind, owner: me, x: s.body.x, y: s.body.y, z: s.body.z + 2.0, vx: cos * 8.0, vy: sin * 8.0, vz: 30.0, life: 25.0 })
+        SKULL => {
+            let d = std.f32.clamp(s.want.far, 3.0, 34.0)
+            let speed = std.f32.sqrt(d * 20.0 / 0.94)
+            w.shots.push(Shot { kind, owner: me, x: s.body.x, y: s.body.y, z: s.body.z + 1.5, vx: cos * speed * 0.77, vy: sin * speed * 0.77, vz: speed * 0.61, life: 5.0 })
+        }
+        MAW => w.things.push(Thing { kind, owner: me, x: s.body.x + cos * 1.2, y: s.body.y + sin * 1.2, wait: 0.8, life: 120.0, laid: true })
+        HORN => {
+            let goal = if w.board[0] == me { w.board[1] } else { w.board[0] }
+            w.events.push(Event { kind: E_HORN, a: me, b: goal, x: s.body.x, y: s.body.y, z: s.body.z, f: 60.0 })
+            let near: Vec<u32> = []
+            w.near(s.body.x, s.body.y, 60.0, mut near)
+            for id in near {
+                let k = id.to_u64()
+                if id == goal || w.souls[k].rank > TYRANT { continue }
+                w.souls[k].frenzy = 14.0
+                w.souls[k].mind.target = goal
+                w.souls[k].mind.fleeing = false
+            }
+        }
+        _ => ()
+    }
+}

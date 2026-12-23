@@ -1,0 +1,244 @@
+namespace royale.hell
+
+/// Two demons and nobody else, awake and face to face on the altar.
+priv fn duel() -> World {
+    let w = World.new(5, 2)
+    for i in 0..2u64 {
+        let x = 254.0 + 3.0 * i.to_f32()
+        w.souls[i] = Soul { life: .Alive, player: true, body: Body { x, y: 256.0, z: height(w.ground.top, x, 256.0) } }
+    }
+    w
+}
+
+test "the dead are shared by who drew blood, less the god's part" {
+    let w = World.new(5, 4)
+    for i in 0..4u64 { w.souls[i] = Soul { life: .Alive, player: true, body: Body { x: 256.0, y: 256.0, z: 5.0 } } }
+    w.souls[0].power = 900.0
+    w.souls[0].remember(1, 300.0)
+    w.souls[0].remember(2, 100.0)
+    w.kill(0, 2)
+    let got = [w.souls[1].power, w.souls[2].power, w.souls[3].power]
+    assert got[2] == 0.0
+    assert std.f32.abs(got[0] - 3.0 * got[1]) < 0.01
+    assert std.f32.abs(got[0] + got[1] + w.tithe - 901.0) < 0.1
+    // The great leave less than they were.
+    assert w.tithe > 901.0 * 0.1
+    assert w.souls[2].kills == 1 && w.souls[1].kills == 0
+}
+
+test "nobody dies twice, and the dead drink nothing" {
+    let w = duel()
+    w.souls[0].power = 50.0
+    w.souls[0].remember(1, 10.0)
+    w.kill(0, 1)
+    let had = w.souls[1].power
+    w.kill(0, 1)
+    assert w.souls[1].power == had
+    w.kill(1, 0)
+    assert w.souls[0].power <= 50.0
+}
+
+test "a rank outlives the blood that bought it, but not its owner" {
+    let w = duel()
+    w.drink(0, 300.0)
+    assert w.souls[0].rank == HORROR
+    let big = w.souls[0].scale
+    w.souls[0].power = 1.0
+    for _ in 0..200u64 { w.step() }
+    assert w.souls[0].rank == HORROR
+    assert w.souls[0].scale < big && w.souls[0].scale >= 1.0
+    w.kill(0, NOBODY)
+    for _ in 0..300u64 { w.step() }
+    assert w.souls[0].rank == BEAST
+}
+
+test "ranks grow in every way that shows" {
+    let last: f32 = 0.0
+    for r in 0..6u64 {
+        let p = RANK_AT[r]
+        assert rank_of(p) == r.to_u8()
+        let s = scale_of(p, r.to_u8())
+        assert s > last
+        last = s
+        if r > 0 { assert rank_of(p - 0.5) == r.to_u8() - 1 }
+    }
+}
+
+test "holding the altar makes a god, once, and then a new world" {
+    let w = duel()
+    // Nobody to interrupt.
+    w.souls[1].life = .Gone
+    w.souls[1].back = 100000.0
+    w.souls[0].power = 9000.0
+    w.souls[0].rank = TITAN
+    w.souls[0].scale = scale_of(9000.0, TITAN)
+    w.souls[0].hp = health_of(w.souls[0].scale)
+    w.names[0] = "Luis"
+    let seed = w.ground.seed
+    let gods: u64 = 0
+    let ticks: u64 = 0
+    while w.age == 1 && ticks < 30 * 100 {
+        // High ground, as the sea climbs with the rite.
+        w.souls[0].hp = w.souls[0].max_hp()
+        w.step()
+        if w.ascent() is .Some(a) { gods += 1; assert a.name == "Luis"; assert ticks > 30 * 60 }
+        ticks += 1
+    }
+    assert gods == 1
+    assert w.age == 2 && w.ground.seed != seed && w.ground.dead() == 0
+    assert w.souls[0].power == 0.0 && w.souls[0].player
+}
+
+test "leaving the altar breaks the rite, and demons can't ascend" {
+    let w = duel()
+    w.souls[1].life = .Gone
+    w.souls[1].back = 100000.0
+    w.souls[0].power = 9000.0
+    for _ in 0..60u64 { w.step() }
+    assert w.priest == 0 && w.rite > 1.0
+    w.souls[0].body.x = 256.0 + ALTAR + 5.0
+    w.step()
+    assert w.priest == NOBODY
+    w.souls[0].body.x = 256.0
+    w.souls[0].player = false
+    for _ in 0..10u64 { w.souls[0].body.x = 256.0; w.souls[0].body.y = 256.0; w.sea() }
+    assert w.priest == NOBODY
+}
+
+test "the hall keeps its gods, newest first, and forgives a spoilt file" {
+    let h = Hall {}
+    h.add(Ascent { name: "Ann", secs: 4000, kills: 900, souls: 1000, blood: 7000.0 }, 100)
+    h.add(Ascent { name: "Bo of the Pit", secs: 5000, kills: 800, souls: 3000, blood: 6700.0 }, 200)
+    let again = Hall.decode("not a god\n${h.encode()}7 7\n\n")
+    assert again.gods.len() == 2
+    assert again.gods[0].name == "Bo of the Pit" && again.gods[0].when == 200
+    assert again.gods[1].name == "Ann" && again.gods[1].kills == 900
+}
+
+test "a crowded arena stays sane" {
+    let w = World.new(9, 300)
+    for _ in 0..2500u64 {
+        w.step()
+        w.events.clear()
+    }
+    let up: u64 = 0
+    for s in w.souls {
+        if !s.up() { continue }
+        up += 1
+        assert s.body.x > 0.0 && s.body.x < WORLD && s.body.y > 0.0 && s.body.y < WORLD
+        assert s.body.z >= 0.0 && s.body.z < 130.0
+        assert s.power >= 0.0 && s.hp > 0.0 && s.hp <= s.max_hp() + 0.01
+    }
+    assert up > 100
+    assert w.ground.dead() > 1000
+    for i in 0..SIDE * SIDE { assert w.ground.top[i] >= w.ground.base[i] }
+}
+
+test "nonsense from a player changes nothing it shouldn't" {
+    let w = World.new(5, 8)
+    let .Some(id) = w.join("<b>&mallory\n\t with a very long name") else { assert false; return }
+    assert w.names[id.to_u64()].len() <= 16
+    let dice = Dice.new(3)
+    for _ in 0..3000u64 {
+        let n = dice.below(24)
+        let junk: Vec<u8> = []
+        for k in 0..n { junk.push(if k == 0 && dice.roll() < 0.7 { P_WANT } else { dice.below(256).to_u8() }) }
+        w.hear(id, junk)
+        w.hear(dice.below(100).to_u32(), junk)
+        let _ = hello_of(junk)
+        let want = w.souls[id.to_u64()].want
+        assert want.mx * want.mx + want.my * want.my <= 1.001
+    }
+    for i in 0..8u64 { if i != id.to_u64() { assert !w.souls[i].player } }
+}
+
+test "a nail tears a fifth out of the strongest, once, unless it is struck down" {
+    let w = World.new(5, 3)
+    for i in 0..3u64 { w.souls[i] = Soul { life: .Alive, player: true, body: Body { x: 200.0 + 60.0 * i.to_f32(), y: 256.0, z: 30.0 }, power: 100.0 - i.to_f32() } }
+    let nail = Shot { kind: NAIL, x: 200.0, y: 256.0, z: 31.0, vx: 0.0, vy: 0.0, vz: 0.0, owner: 2, life: 5.0 }
+    w.souls[0].act = SWING
+    w.souls[0].act_t = swing_of(w.souls[0].scale) * 0.4
+    w.nailed(0, nail)
+    assert w.souls[0].power == 100.0
+    w.souls[0].begin(IDLE)
+    w.nailed(0, nail)
+    assert std.f32.abs(w.souls[0].power - 80.0) < 0.01 && w.souls[0].scar > 50.0
+    // The next one looks for somebody else.
+    w.rank()
+    w.shots.push(nail)
+    for _ in 0..90u64 { w.fly_shots() }
+    assert std.f32.abs(w.souls[0].power - 80.0) < 0.01
+    assert w.souls[1].power < 99.0
+}
+
+test "every world lets a beast walk to the altar from all sides" {
+    for seed in 1..13u64 {
+        let g = Ground.new(seed * 7919)
+        let reached: u64 = 0
+        for k in 0..16u64 {
+            let (sin, cos) = std.f32.sin_cos(k.to_f32() * 0.3926991)
+            let b = Body { x: 256.0 + 62.0 * cos, y: 256.0 + 62.0 * sin }
+            b.z = height(g.top, b.x, b.y)
+            for t in 0..900u64 {
+                if far(b, Body { x: 256.0, y: 256.0 }) < 12.0 { reached += 1; break }
+                let dx = 256.0 - b.x
+                let dy = 256.0 - b.y
+                let d = std.f32.sqrt(dx * dx + dy * dy)
+                if t % 30 == 0 && !b.air { b.vz = 9.0; b.air = true }
+                step_body(mut b, Want { mx: dx / d, my: dy / d }, g.top, 1.0, 1.0, IDLE, TICK)
+            }
+        }
+        assert reached >= 14
+    }
+}
+
+test "cliffs that stop a beast don't stop a titan" {
+    let top: Vec<u8> = Vec.filled(SIDE * SIDE, 20u8)
+    for y in 0..SIDE { for x in 520..SIDE { top[y * SIDE + x] = 31 } }
+    for big in [1.0f32, 7.0] {
+        let b = Body { x: 250.0, y: 256.0, z: 10.0 }
+        for t in 0..300u64 {
+            if t % 40 == 0 && !b.air { b.vz = leap_of(big); b.air = true }
+            step_body(mut b, Want { mx: 1.0 }, top, big, 1.0, IDLE, TICK)
+        }
+        assert (b.x > 270.0) == (big > 2.0)
+    }
+}
+
+test "any gap between two demons, and any change, is read as it was written" {
+    let was: Vec<Told> = Vec.filled(1200, Told {})
+    let here: Vec<Told> = Vec.filled(1200, Told {})
+    let dice = Dice.new(3)
+    for gap in 0..600u64 {
+        let out = std.bytes.Bytes.new()
+        let next: u64 = 0
+        let picks = [3u64, 4 + gap, 5 + gap * 2 % 700 + gap]
+        for i in picks {
+            if i < next { continue }
+            let now = was[i]
+            now.known = true
+            now.x = nudge(now.x, mut dice)
+            now.y = nudge(now.y, mut dice)
+            now.z = nudge(now.z, mut dice)
+            if dice.below(2) == 0 { now.yaw = dice.below(256).to_u8() }
+            if dice.below(3) == 0 { now.size = dice.below(256).to_u8() }
+            if dice.below(3) == 0 { now.hp = dice.below(256).to_u8() }
+            if dice.below(3) == 0 { now.act = dice.below(256).to_u8() }
+            if dice.below(3) == 0 { now.look = dice.below(256).to_u8() }
+            write_told(i, mut next, was[i], now, mut out)
+            was[i] = now
+        }
+        let at: u64 = 0
+        let after: u64 = 0
+        while read_told(out.view_of(), mut at, mut after, mut here) is .Some(_) {}
+        assert at == out.len()
+        for i in 0..1200u64 { assert here[i] == was[i] }
+    }
+}
+
+priv fn nudge(x: u16, mut dice: Dice) -> u16 {
+    let roll = dice.below(4)
+    if roll == 0 { return dice.below(65536).to_u16() }
+    if roll == 1 { return std.num.clamp(x.to_i64() + dice.below(260).to_i64() - 130, 0, 65535).to_u16() }
+    x
+}

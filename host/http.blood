@@ -1,0 +1,267 @@
+/// HTTP/1.1 parsing, static path safety, content types, and responses.
+namespace royale.host
+
+@derive(Copy, Eq)
+pub enum HttpMethod {
+    Get
+    Head
+    Other
+}
+
+pub struct HttpRequest {
+    pub method: HttpMethod
+    pub target: str
+    pub upgrade: Option<str>
+    pub connection: Option<str>
+    pub ws_key: Option<str>
+    pub ws_version: Option<str>
+    pub cf_ip: Option<str>
+    pub xff: Option<str>
+}
+
+/// Byte offset immediately after the first `\r\n\r\n`, or `.None`.
+pub fn find_head_end(data: [u8]) -> Option<u64> {
+    let n = data.len()
+    if n < 4u64 { return .None }
+    let i: u64 = 0
+    let lim = n - 3u64
+    while i < lim {
+        if data[i] == 13u8 && data[i + 1] == 10u8 && data[i + 2] == 13u8 && data[i + 3] == 10u8 {
+            return .Some(i + 4u64)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+/// Parses an HTTP/1.1 request head (excluding the trailing `\r\n\r\n`).
+pub fn parse_http_request(head: str) -> Option<HttpRequest> {
+    let lines = head.split("\r\n")
+    if lines.len() == 0u64 { return .None }
+    let req_line = lines[0]
+    let .Ok(sp1) = (try req_line.find(" ")) else { return .None }
+    let mstr: view str = req_line[0..sp1]
+    let rest: view str = req_line[sp1 + 1..req_line.len()]
+    let .Ok(sp2) = (try rest.find(" ")) else { return .None }
+    let target: view str = rest[0..sp2]
+    let ver: view str = rest[sp2 + 1..rest.len()]
+    if target.len() == 0u64 || !ver.starts_with("HTTP/1.") { return .None }
+
+    let method = if mstr == "GET" {
+        HttpMethod.Get
+    } else if mstr == "HEAD" {
+        HttpMethod.Head
+    } else {
+        HttpMethod.Other
+    }
+
+    let upgrade: Option<str> = .None
+    let connection: Option<str> = .None
+    let ws_key: Option<str> = .None
+    let ws_version: Option<str> = .None
+    let cf_ip: Option<str> = .None
+    let xff: Option<str> = .None
+
+    for i in 1..lines.len() {
+        let line = lines[i]
+        if line.len() == 0u64 { break }
+        let .Ok(col) = (try line.find(":")) else { continue }
+        let k: view str = line[0..col].trim()
+        let v: view str = line[col + 1..line.len()].trim()
+        if std.text.eq_ignore_ascii_case(k, "upgrade") {
+            upgrade = .Some("$v")
+        } else if std.text.eq_ignore_ascii_case(k, "connection") {
+            connection = .Some("$v")
+        } else if std.text.eq_ignore_ascii_case(k, "sec-websocket-key") {
+            ws_key = .Some("$v")
+        } else if std.text.eq_ignore_ascii_case(k, "sec-websocket-version") {
+            ws_version = .Some("$v")
+        } else if std.text.eq_ignore_ascii_case(k, "cf-connecting-ip") {
+            cf_ip = .Some("$v")
+        } else if std.text.eq_ignore_ascii_case(k, "x-forwarded-for") {
+            xff = .Some("$v")
+        }
+    }
+
+    .Some(HttpRequest { method, target: "$target", upgrade, connection, ws_key, ws_version, cf_ip, xff })
+}
+
+/// Checks whether a comma-separated header list contains `token` (ASCII case-insensitive).
+pub fn has_header_token(val: str, token: str) -> bool {
+    let parts = val.split(",")
+    for p in parts {
+        let trimmed: view str = p.trim()
+        if std.text.eq_ignore_ascii_case(trimmed, token) { return true }
+    }
+    false
+}
+
+/// Returns the `Sec-WebSocket-Key` if `req` is a valid RFC 6455 upgrade request.
+pub fn ws_upgrade_key(req: HttpRequest) -> Option<str> {
+    if !(req.method is HttpMethod.Get) { return .None }
+    let .Some(up) = req.upgrade else { return .None }
+    if !std.text.eq_ignore_ascii_case(up, "websocket") { return .None }
+    let .Some(conn) = req.connection else { return .None }
+    if !has_header_token(conn, "upgrade") { return .None }
+    let .Some(ver) = req.ws_version else { return .None }
+    if ver != "13" { return .None }
+    let .Some(key) = req.ws_key else { return .None }
+    if key.len() == 0u64 || key.len() > 64u64 { return .None }
+    .Some(key.clone())
+}
+
+pub fn is_loopback_v4(bits: u32) -> bool { (bits >> 24) == 127u32 }
+
+/// Resolves the client's rate-limit address. Forwarded headers are trusted only from loopback.
+pub fn resolve_client_addr(peer_bits: u32, req: HttpRequest) -> str {
+    if is_loopback_v4(peer_bits) {
+        if req.cf_ip is .Some(cf) {
+            let clean = tidy_ip(cf)
+            if clean.len() > 0u64 { return clean }
+        }
+        if req.xff is .Some(xff) {
+            let first: view str = match (try xff.find(",")) {
+                .Ok(idx) => xff[0..idx]
+                .Err(_) => xff[0..xff.len()]
+            }
+            let clean = tidy_ip(first)
+            if clean.len() > 0u64 { return clean }
+        }
+    }
+    std.sys.Ipv4Addr.from_bits(peer_bits).text()
+}
+
+priv fn tidy_ip(raw: str) -> str {
+    let s: view str = raw.trim()
+    if s.len() == 0u64 || s.len() > 64u64 { return "" }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let ok = (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 70u8) ||
+            (b >= 97u8 && b <= 102u8) || b == 46u8 || b == 58u8
+        if !ok { return "" }
+    }
+    "$s"
+}
+
+/// Strips `?query` and `#fragment` from a request target.
+pub fn target_path(target: str) -> str {
+    let end = target.len()
+    for i in 0..end {
+        let b = target.byte(i)
+        if b == 63u8 || b == 35u8 {
+            let sub: view str = target[0..i]
+            return "$sub"
+        }
+    }
+    target.clone()
+}
+
+priv fn hex_val(b: u8) -> Option<u8> {
+    if b >= 48u8 && b <= 57u8 { .Some(b - 48u8) }
+    else if b >= 65u8 && b <= 70u8 { .Some(b - 55u8) }
+    else if b >= 97u8 && b <= 102u8 { .Some(b - 87u8) }
+    else { .None }
+}
+
+/// Percent-decodes one path segment, rejecting invalid escapes, NUL, slashes, and control bytes.
+priv fn decode_segment(seg: str) -> Option<str> {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    let n = seg.len()
+    while i < n {
+        let b = seg.byte(i)
+        let ch: u8 = if b == 37u8 {
+            if i + 2u64 >= n { return .None }
+            let .Some(hi) = hex_val(seg.byte(i + 1u64)) else { return .None }
+            let .Some(lo) = hex_val(seg.byte(i + 2u64)) else { return .None }
+            i += 3u64
+            (hi << 4) | lo
+        } else {
+            i += 1u64
+            b
+        }
+        if ch < 32u8 || ch == 127u8 || ch == 47u8 || ch == 92u8 { return .None }
+        out.push_byte(ch)
+    }
+    let s = out.to_str() ?? ""
+    if s.len() == 0u64 || s == "." || s == ".." { return .None }
+    .Some(s)
+}
+
+/// Maps a request target to a safe path under `docs_dir`, rejecting any path traversal.
+pub fn safe_doc_path(docs_dir: str, raw_target: str) -> Option<str> {
+    let path = target_path(raw_target)
+    if path.len() == 0u64 || path.byte(0) != 47u8 { return .None }
+    if path == "/" {
+        return .Some(join_clean(docs_dir, "index.html"))
+    }
+    let rel = std.bytes.Bytes.new()
+    let parts = path.split("/")
+    for i in 1..parts.len() {
+        let seg = parts[i]
+        if seg.len() == 0u64 { return .None }
+        let .Some(dec) = decode_segment(seg) else { return .None }
+        if rel.len() > 0u64 { rel.push_byte(47u8) }
+        rel.push_str(dec)
+    }
+    if rel.len() == 0u64 { return .None }
+    let clean_rel = rel.to_str() ?? ""
+    .Some(join_clean(docs_dir, clean_rel))
+}
+
+priv fn join_clean(dir: str, rel: str) -> str {
+    let d: view str = dir[0..dir.len()]
+    let end = d.len()
+    while end > 1u64 && d.byte(end - 1u64) == 47u8 { end -= 1u64 }
+    let base: view str = d[0..end]
+    if base.len() == 0u64 { rel.clone() } else if base == "/" { "/$rel" } else { "$base/$rel" }
+}
+
+pub fn content_type_of(path: str) -> str {
+    let .Some(ext) = std.path.extension_view(path) else { return "application/octet-stream" }
+    if std.text.eq_ignore_ascii_case(ext, "html") { "text/html; charset=utf-8" }
+    else if std.text.eq_ignore_ascii_case(ext, "js") || std.text.eq_ignore_ascii_case(ext, "mjs") { "text/javascript; charset=utf-8" }
+    else if std.text.eq_ignore_ascii_case(ext, "wasm") { "application/wasm" }
+    else if std.text.eq_ignore_ascii_case(ext, "png") { "image/png" }
+    else if std.text.eq_ignore_ascii_case(ext, "svg") { "image/svg+xml" }
+    else if std.text.eq_ignore_ascii_case(ext, "mp4") { "video/mp4" }
+    else if std.text.eq_ignore_ascii_case(ext, "woff2") { "font/woff2" }
+    else if std.text.eq_ignore_ascii_case(ext, "json") { "application/json; charset=utf-8" }
+    else if std.text.eq_ignore_ascii_case(ext, "css") { "text/css; charset=utf-8" }
+    else if std.text.eq_ignore_ascii_case(ext, "ico") { "image/x-icon" }
+    else if std.text.eq_ignore_ascii_case(ext, "txt") { "text/plain; charset=utf-8" }
+    else { "application/octet-stream" }
+}
+
+pub fn arena_json(name: str, souls: u64, players: u64, most: u64) -> str {
+    let qname = std.json.encode(name)
+    "{\"name\":$qname,\"souls\":$souls,\"players\":$players,\"most\":$most,\"version\":${royale.hell.VERSION}}"
+}
+
+pub fn push_http_response(
+    mut out: std.bytes.Bytes,
+    status: str,
+    ctype: str,
+    extra_headers: str,
+    body: [u8],
+    head_only: bool,
+) {
+    out.push_str("HTTP/1.1 $status\r\n")
+    if ctype.len() > 0u64 { out.push_str("Content-Type: $ctype\r\n") }
+    out.push_str("Content-Length: ${body.len()}\r\n")
+    out.push_str("Cache-Control: no-cache\r\n")
+    if extra_headers.len() > 0u64 { out.push_str(extra_headers) }
+    out.push_str("Connection: close\r\n\r\n")
+    if !head_only && body.len() > 0u64 { out.push_bytes(body) }
+}
+
+pub fn push_http_empty(mut out: std.bytes.Bytes, status: str, extra_headers: str) {
+    out.push_str("HTTP/1.1 $status\r\nContent-Length: 0\r\n")
+    if extra_headers.len() > 0u64 { out.push_str(extra_headers) }
+    out.push_str("Connection: close\r\n\r\n")
+}
+
+pub fn push_ws_upgrade(mut out: std.bytes.Bytes, key: str) {
+    let accept = ws_accept_key(key)
+    out.push_str("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\n\r\n")
+}

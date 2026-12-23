@@ -1,0 +1,90 @@
+# BLOOD ROYALE
+
+A battle royale in Hell for one player or hundreds, in the browser, written in [Blood](https://github.com/anomalyco/blood).
+
+**[Play it: cleto.dev/bloodroyale](https://cleto.dev/bloodroyale/)**
+
+![A titan with burning wings in a crowd of demons](docs/demo.webp)
+
+You are a small demon with an axe among thousands. Whoever you kill dissolves, and their blood flows into you. You get redder, bigger and stronger. Their dried body crumbles into voxels that stay: after an hour the battlefield is hills of the dead.
+
+Blood buys ranks, and ranks can't be lost except by dying:
+
+| Rank | Blood | What you become |
+|---|---|---|
+| Beast | 0 | an axe and a bad temper |
+| Monster | 6 | horns, spines, an edge on the axe |
+| Devil | 25 | a tail; the axe throws **waves of blood** (right click) |
+| Tyrant | 80 | armour and a crown; you **leap and slam** (E) |
+| Horror | 250 | a mouth in the chest, an aura that burns; a pillar of light tells everyone where you are |
+| Titan | 900 | wings, five waves at once |
+| God | 6,666 | hold the altar for 66 seconds while the sea rises and all of Hell comes for you |
+
+A god ends the world. Their name goes in the arena's Hall of Gods, and a new world begins.
+
+## Why the strong don't just win
+
+- Everyone who drew blood shares the kill in proportion. Part of a great demon's blood is lost.
+- Blood burns faster the more you hold, and four times faster if you hide.
+- Demons hunt the strongest and gang up.
+- Lost blood returns as **relics**, far from the strong, for the weak only. A **nail** hunts the leader (swing as it lands to strike it down). A **maw** bites only the big. A **skull** explodes. A **horn** turns a mob on the leader.
+- Every few minutes the sea of blood rises and drives everyone onto high ground.
+
+## Play
+
+Open [the page](https://cleto.dev/bloodroyale/) and press **Descend** for an arena of your own, which runs in your browser. Or type the address of somebody's arena.
+
+WASD to run, mouse to look, click to swing, right click for a wave, E to slam, Shift to dash, Space to jump, Q for a relic. Phones and gamepads work too.
+
+## Host an arena
+
+Needs Blood 0.0.19 and `wasm-ld` (package `lld`).
+
+```sh
+./build.sh                                               # the page
+blood build royale.host.main --release -o bloodroyale    # the server
+./bloodroyale --name "My Hell"                           # http://127.0.0.1:8666, this machine only
+```
+
+| Flag | Default | |
+|---|---|---|
+| `--open` | off | listen on every network interface, not just this machine |
+| `--port` | 8666 | |
+| `--souls` | 3000 | demons and players together, up to 20000 |
+| `--players` | 200 | the most players at once |
+| `--upload` | no limit | the most to send, in Mbit/s. Near it players are sent less, then new ones are turned away |
+| `--hall` | hall.txt | where the gods are remembered |
+| `--docs` | docs | the page to serve |
+
+To let friends in without opening a port or paying for anything, put a tunnel in front:
+
+```sh
+cloudflared tunnel --url http://127.0.0.1:8666
+```
+
+It prints an address like `https://some-words.trycloudflare.com`. Send that: it serves the page and the arena. Anyone who knows the address can join, so close the tunnel when you're done.
+
+Upload is the limit, not the machine. Measured on a laptop (i9-13950HX), with everybody getting 15 updates a second:
+
+| Players | Souls | Average tick, of 33 ms | Upload |
+|---|---|---|---|
+| 50 | 3,000 | 2 ms | 2.9 MB/s |
+| 300 | 6,000 | 8 ms | 20 MB/s |
+| 1,000 | 10,000 | 13 ms | 81 MB/s |
+
+A home line with 50 Mbit/s of upload carries about 100 players. The players were simulated, on the same machine.
+
+## How it works
+
+| Folder | |
+|---|---|
+| `hell/` | the arena: ground, combat, minds, relics, the sea, the Hall, and the wire format. Same code in the server and the browser |
+| `host/` | the server: HTTP, WebSockets, 30 ticks a second |
+| `solo/` | the arena as WebAssembly, for one player, in a worker |
+| `view/` | what you see: decoding, prediction, particles, the demons' voxel models, camera and shaders |
+| `din/` | every sound, synthesised when the page loads |
+| `docs/` | the page: a few hundred lines of JavaScript that hand Blood's numbers to WebGL, Web Audio and the network |
+| `tools/wire/`, `tools/bytes.mjs` | measure what players are sent |
+| `tools/years/` | runs an arena for hours in seconds, to balance it |
+
+No models, textures or recordings: everything is made by the code. `./check.sh` runs the tests.

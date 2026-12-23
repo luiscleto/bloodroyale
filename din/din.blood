@@ -1,0 +1,34 @@
+/// Every sound of Blood Royale, synthesised from sines, saws and noise.
+namespace royale.din
+
+pub const RATE: u64 = 32000
+
+pub fn count() -> u32 { 21 }
+
+/// Mono samples from -1 to 1 of sound `i`; empty when there is none.
+pub fn play(i: u32) -> Vec<f32> {
+    match i {
+        0 => make_drone(),
+        1 => make_drums(),
+        2 => make_drums2(),
+        3 => make_swing(),
+        4 => make_hit(),
+        5 => make_clang(),
+        6 => make_death(),
+        7 => make_drink(),
+        8 => make_grow(),
+        9 => make_wave(),
+        10 => make_slam(),
+        11 => make_boom(),
+        12 => make_nail(),
+        13 => make_maw(),
+        14 => make_horn(),
+        15 => make_roar(),
+        16 => make_rite(),
+        17 => make_ascend(),
+        18 => make_fall(),
+        19 => make_pick(),
+        20 => make_tide(),
+        _ => [],
+    }
+}

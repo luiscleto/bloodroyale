@@ -1,0 +1,9 @@
+/// The native server of Blood Royale: HTTP, WebSockets, the world loop, and the Hall on disk.
+Package {
+    name: "royale.host"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "royale.hell", source: .Path { path: "../hell" } }
+    ]
+    ffi: .Some { value: Ffi { symbols: ["getpeername"] } }
+}

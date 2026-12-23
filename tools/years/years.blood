@@ -1,0 +1,35 @@
+namespace royale.years
+
+/// `years SOULS MINUTES [BLOOD]`
+pub fn main() {
+    provide { std.sys.Host } {
+        let souls = std.num.parse_u64(std.sys.Env.arg(0) ?? "1000") ?? 1000
+        let minutes = std.num.parse_u64(std.sys.Env.arg(1) ?? "10") ?? 10
+        let blood = std.num.parse_u64(std.sys.Env.arg(2) ?? "0") ?? 0
+        if blood > 0 { hero(souls, minutes, blood.to_f32()); return }
+        let w = royale.hell.World.new(7, souls)
+        std.sys.Stdio.eprintln("min  alive  ranks 0-5                      top    2nd    8th  scale  dead-voxels peak  relics chunks tithe  ms/tick worst")
+        for m in 0..minutes {
+            let from = std.sys.Clock.now()
+            let worst: u64 = 0
+            let kills: u64 = 0
+            for _ in 0..1800u64 {
+                let a = std.sys.Clock.now()
+                w.step()
+                worst = std.num.max(worst, std.sys.Clock.now() - a)
+                for e in w.events { if e.kind == royale.hell.E_KILL { kills += 1 } }
+                w.events.clear()
+            }
+            let took = std.sys.Clock.now() - from
+            let ranks: [u64; 7] = [0; 7]
+            let alive: u64 = 0
+            for s in w.souls { if s.up() { alive += 1; ranks[s.rank.to_u64()] += 1 } }
+            let peak: u8 = 0
+            for i in 0..royale.hell.SIDE * royale.hell.SIDE { peak = std.num.max(peak, w.ground.top[i] - w.ground.base[i]) }
+            let big = if w.board[0] == royale.hell.NOBODY { 0.0 } else { w.souls[w.board[0].to_u64()].scale }
+            std.sys.Stdio.eprintln("${m + 1}  $alive  ${ranks[0]}/${ranks[1]}/${ranks[2]}/${ranks[3]}/${ranks[4]}/${ranks[5]}  ${worth(w, 0)} ${worth(w, 1)} ${worth(w, 7)}  x${(big * 10.0).to_u64()}  ${w.ground.dead()} $peak  ${w.things.len()} ${w.chunks.len()} ${w.tithe.to_u64()}  ${took / 1800000}us ${worst / 1000}us  kills $kills")
+        }
+    }
+}
+
+priv fn worth(w: royale.hell.World, k: u64) -> u64 { if w.board[k] == royale.hell.NOBODY { 0 } else { w.souls[w.board[k].to_u64()].power.to_u64() } }

@@ -1,0 +1,56 @@
+/// Small deterministic randomness, and the few curves everything uses.
+namespace royale.hell
+
+@derive(Copy)
+pub struct Dice { s: u64 }
+
+pub fn Dice.new(seed: u64) -> Dice { Dice { s: std.rand.splitmix_mix(seed) } }
+
+/// From 0 up to 1.
+@inline
+pub fn Dice.roll(mut d: Dice) -> f32 {
+    d.s = std.rand.splitmix_mix(d.s)
+    ((d.s >> 40) & 0xffff).to_f32() / 65536.0
+}
+
+/// From `lo` up to `hi`.
+@inline
+pub fn Dice.between(mut d: Dice, lo: f32, hi: f32) -> f32 { lo + (hi - lo) * d.roll() }
+
+/// Below `n`, which must not be 0.
+@inline
+pub fn Dice.below(mut d: Dice, n: u64) -> u64 {
+    d.s = std.rand.splitmix_mix(d.s)
+    (d.s >> 24) % n
+}
+
+pub fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+/// Moves `now` towards `goal`, at `rate` per second, the same at any frame rate.
+pub fn chase(now: f32, goal: f32, rate: f32, dt: f32) -> f32 { goal + (now - goal) * std.f32.exp(-rate * dt) }
+
+/// The angle from `a` to `b`, from -PI to PI.
+pub fn turn(a: f32, b: f32) -> f32 {
+    let d = std.f32.rem_euclid(b - a + std.f32.PI, std.f32.TAU) - std.f32.PI
+    d
+}
+
+/// A fixed random number from 0 to 1 for a point of an integer grid.
+@inline(always) @overflow(wrap)
+pub fn hash01(seed: u64, x: u64, y: u64) -> f32 {
+    ((std.rand.splitmix_word(seed, y * 65537 + x) >> 40) & 0xffff).to_f32() / 65535.0
+}
+
+/// Smooth noise from 0 to 1 whose bumps are `cell` columns wide.
+@overflow(wrap)
+pub fn bumps(seed: u64, x: u64, y: u64, cell: u64) -> f32 {
+    let cx = x / cell
+    let cy = y / cell
+    let fx = (x % cell).to_f32() / cell.to_f32()
+    let fy = (y % cell).to_f32() / cell.to_f32()
+    let sx = fx * fx * (3.0 - 2.0 * fx)
+    let sy = fy * fy * (3.0 - 2.0 * fy)
+    let a = mix(hash01(seed, cx, cy), hash01(seed, cx + 1, cy), sx)
+    let b = mix(hash01(seed, cx, cy + 1), hash01(seed, cx + 1, cy + 1), sx)
+    mix(a, b, sy)
+}

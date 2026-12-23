@@ -1,0 +1,64 @@
+/// Verification tests for royale.din.
+namespace royale.din
+
+priv fn is_loop(i: u32) -> bool {
+    i == 0 || i == 1 || i == 2 || i == 16 || i == 20
+}
+
+test "count and out-of-range" {
+    assert count() == 21
+    assert RATE == 32000
+    assert play(21).is_empty()
+    assert play(99).is_empty()
+}
+
+test "all sounds finite, bounded, loud enough, and click-free" {
+    let n_sounds = count()
+    for i in 0..n_sounds {
+        let s = play(i)
+        let n = s.len()
+        assert n > 0
+        let peak: f32 = 0.0
+        let max_step: f32 = 0.0
+        for k in 0..n {
+            let v = s[k]
+            assert std.f32.is_finite(v)
+            assert v >= -1.0f32 && v <= 1.0f32
+            let a = std.f32.abs(v)
+            if a > peak { peak = a }
+            if k > 0 {
+                let step = std.f32.abs(v - s[k - 1])
+                if step > max_step { max_step = step }
+            }
+        }
+        assert peak >= 0.4f32
+        assert peak <= 0.96f32
+        if is_loop(i) {
+            let seam = std.f32.abs(s[0] - s[n - 1])
+            assert seam <= max_step
+        } else {
+            assert std.f32.abs(s[0]) < 0.01f32
+            assert std.f32.abs(s[n - 1]) < 0.01f32
+        }
+    }
+}
+
+test "drums, drums2, and rite have identical length" {
+    let d1 = play(1)
+    let d2 = play(2)
+    let r = play(16)
+    assert d1.len() == 8 * RATE
+    assert d2.len() == d1.len()
+    assert r.len() == d1.len()
+}
+
+test "playing twice gives identical samples" {
+    for i in 0..count() {
+        let a = play(i)
+        let b = play(i)
+        assert a.len() == b.len()
+        for k in 0..a.len() {
+            assert a[k].to_bits() == b[k].to_bits()
+        }
+    }
+}

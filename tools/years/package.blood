@@ -1,0 +1,7 @@
+/// Lets a world run by itself and prints what became of it.
+Package {
+    name: "royale.years"
+    version: "0.1.0"
+    entry: "royale.years.main"
+    deps: [Dep { name: "royale.hell", source: .Path { path: "../../hell" } }]
+}

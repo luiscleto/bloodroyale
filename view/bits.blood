@@ -1,0 +1,220 @@
+/// Loose voxels and passing light. None of it matters to the arena, so each browser makes up its own.
+namespace royale.view
+
+const FALLS: u8 = 0
+const RUBBLE: u8 = 1
+const DRUNK: u8 = 2
+const EMBERS: u8 = 3
+
+@derive(Copy)
+struct Bit {
+    kind: u8
+    x: f32, y: f32, z: f32, vx: f32, vy: f32, vz: f32
+    left: f32, size: f32
+    r: f32, g: f32, b: f32, glow: f32
+    /// Who drinks it.
+    to: u32
+}
+
+/// A crescent of blood in flight.
+@derive(Copy)
+struct Slash { x: f32, y: f32, z: f32, dx: f32, dy: f32, yaw: f32, half: f32, left: f32, all: f32, speed: f32 }
+
+@derive(Copy)
+struct Ring { x: f32, y: f32, z: f32, r: f32, left: f32, secs: f32, r_: f32, g_: f32, b_: f32 }
+
+const MOST_BITS: u64 = 14000
+
+fn View.bit(mut v: View, b: Bit) {
+    let most = (MOST_BITS.to_f32() * (0.25 + 0.75 * v.quality)).to_u64()
+    if v.bits.len() < most { v.bits.push(b); return }
+    let k = v.dice.below(v.bits.len())
+    v.bits[k] = b
+}
+
+fn View.splash(mut v: View, x: f32, y: f32, z: f32, n: u64, speed: f32, size: f32) {
+    for _ in 0..n {
+        let (sin, cos) = std.f32.sin_cos(v.dice.between(0.0, std.f32.TAU))
+        let k = v.dice.roll()
+        let out = speed * (0.15 + 0.85 * k)
+        v.bit(Bit {
+            kind: FALLS, x, y, z, vx: cos * out, vy: sin * out, vz: v.dice.between(0.2, 1.0) * speed
+            left: 4.0, size: size * v.dice.between(0.6, 1.9), r: 0.42 * v.dice.between(0.5, 1.2), g: 0.006, b: 0.006, glow: 0.35, to: 0
+        })
+    }
+}
+
+fn View.rubble(mut v: View, x: f32, y: f32, z: f32, n: u64, reach: f32) {
+    for _ in 0..n {
+        let (sin, cos) = std.f32.sin_cos(v.dice.between(0.0, std.f32.TAU))
+        let r = reach * 0.6 * std.f32.sqrt(v.dice.roll())
+        let out = v.dice.between(0.5, 2.0) * std.f32.sqrt(reach) * 1.6
+        let bone = v.dice.roll() < 0.35
+        let k = v.dice.between(0.5, 1.1)
+        v.bit(Bit {
+            kind: RUBBLE, x: x + cos * r, y: y + sin * r, z: z + 0.3, vx: cos * out, vy: sin * out, vz: v.dice.between(2.0, 5.0) * std.f32.sqrt(reach)
+            left: v.dice.between(1.6, 3.2), size: v.dice.between(0.08, 0.34)
+            r: (if bone { 0.5 } else { 0.22 }) * k, g: (if bone { 0.4 } else { 0.06 }) * k, b: (if bone { 0.28 } else { 0.045 }) * k, glow: 0.0, to: 0
+        })
+    }
+}
+
+fn View.sparks(mut v: View, x: f32, y: f32, z: f32, n: u64) {
+    for _ in 0..n {
+        let (sin, cos) = std.f32.sin_cos(v.dice.between(0.0, std.f32.TAU))
+        let out = v.dice.between(2.0, 11.0)
+        v.bit(Bit {
+            kind: EMBERS, x, y, z, vx: cos * out, vy: sin * out, vz: v.dice.between(1.0, 8.0)
+            left: v.dice.between(0.3, 0.9), size: v.dice.between(0.03, 0.09), r: 1.0, g: 0.45, b: 0.10, glow: 5.0, to: 0
+        })
+    }
+}
+
+/// Blood that leaves the dead for whoever killed them.
+fn View.stream(mut v: View, x: f32, y: f32, z: f32, to: u32, n: u64) {
+    for _ in 0..n {
+        let (sin, cos) = std.f32.sin_cos(v.dice.between(0.0, std.f32.TAU))
+        let out = v.dice.between(0.5, 4.5)
+        v.bit(Bit {
+            kind: DRUNK, x, y, z, vx: cos * out, vy: sin * out, vz: v.dice.between(1.5, 7.5)
+            left: v.dice.between(1.2, 2.4), size: v.dice.between(0.07, 0.17), r: 0.75, g: 0.012, b: 0.008, glow: 1.6, to
+        })
+    }
+}
+
+/// Wets the ground.
+@overflow(wrap)
+fn View.puddle(mut v: View, x: f32, y: f32, r: f32, much: u8) {
+    let n = std.f32.ceil(r / royale.hell.VOX).to_i64()
+    for oy in -n..=n {
+        for ox in -n..=n {
+            let px = x + ox.to_f32() * royale.hell.VOX
+            let py = y + oy.to_f32() * royale.hell.VOX
+            if px < 1.0 || py < 1.0 || px > 511.0 || py > 511.0 { continue }
+            let i = royale.hell.column(px, py)
+            let d = std.f32.sqrt((ox * ox + oy * oy).to_f32()) * royale.hell.VOX / r + royale.hell.hash01(5, i % 1024, i / 1024) * 0.5
+            if d > 1.0 { continue }
+            if v.wet[i] < much { v.wet[i] = much; v.spoil(royale.hell.tile_of(i)) }
+        }
+    }
+}
+
+fn View.move_bits(mut v: View, dt: f32) {
+    let k: u64 = 0
+    while k < v.bits.len() {
+        let b = v.bits[k]
+        b.left -= dt
+        let done = b.left <= 0.0
+        match b.kind {
+            DRUNK => {
+                if v.where_is(b.to) is .Some(at) {
+                    let (x, y, z, scale) = at
+                    let dx = x - b.x
+                    let dy = y - b.y
+                    let dz = z + 1.2 * scale - b.z
+                    let d = std.f32.sqrt(dx * dx + dy * dy + dz * dz)
+                    if d < 0.5 * scale + 0.2 { done = true } else {
+                        // Hangs in the air first, then all of it goes at once.
+                        let pull = std.f32.clamp(2.2 - b.left, 0.1, 2.2) * 15.0
+                        let keep = std.f32.exp(-pull * 0.35 * dt)
+                        b.vx = dx / d * pull + (b.vx - dx / d * pull) * keep
+                        b.vy = dy / d * pull + (b.vy - dy / d * pull) * keep
+                        b.vz = dz / d * pull + (b.vz - dz / d * pull) * keep
+                        if b.left < 0.1 && d > 1.0 { b.left = 0.1; done = d > 90.0 }
+                    }
+                }
+            }
+            EMBERS => { b.vz -= 9.0 * dt; b.size = b.size * (1.0 - 0.8 * dt) }
+            _ => b.vz -= 22.0 * dt
+        }
+        b.x += b.vx * dt
+        b.y += b.vy * dt
+        b.z += b.vz * dt
+        if b.x < 1.0 || b.y < 1.0 || b.x > 511.0 || b.y > 511.0 { done = true }
+        if !done && b.kind != DRUNK {
+            let i = royale.hell.column(b.x, b.y)
+            let floor = v.ground.top[i].to_f32() * royale.hell.VOX
+            if b.z < floor {
+                if b.kind == RUBBLE && b.vz < -1.5 && b.z > floor - 0.8 {
+                    b.z = floor
+                    b.vz = -b.vz * 0.35
+                    b.vx = b.vx * 0.5
+                    b.vy = b.vy * 0.5
+                } else if b.kind == RUBBLE && b.z > floor - 0.8 {
+                    b.z = floor
+                    b.vz = 0.0
+                    b.vx = 0.0
+                    b.vy = 0.0
+                    b.size = b.size * (1.0 - 1.2 * dt)
+                } else {
+                    done = true
+                    if b.kind == FALLS && v.wet[i] < 235 {
+                        v.wet[i] = std.num.min(v.wet[i].to_u32() + 20 + (b.size * 260.0).to_u32(), 235).to_u8()
+                        v.spoil(royale.hell.tile_of(i))
+                    }
+                }
+            }
+        }
+        if done {
+            let last = v.bits.len() - 1
+            v.bits[k] = v.bits[last]
+            v.bits.truncate(last)
+            continue
+        }
+        v.bits[k] = b
+        k += 1
+    }
+    let w: u64 = 0
+    while w < v.waves.len() {
+        let s = v.waves[w]
+        s.x += s.dx * s.speed * dt
+        s.y += s.dy * s.speed * dt
+        s.left -= s.speed * dt
+        let floor = royale.hell.height(v.ground.top, s.x, s.y) + 0.8
+        s.z = if floor > s.z { s.z + std.f32.min(floor - s.z, 27.0 * dt) } else { std.f32.max(floor, s.z - 3.0 * dt) }
+        if s.left <= 0.0 || s.x < 3.0 || s.y < 3.0 || s.x > 509.0 || s.y > 509.0 {
+            v.splash(s.x, s.y, s.z, (10.0 * s.half).to_u64(), 4.0 + s.half, 0.12)
+            let last = v.waves.len() - 1
+            v.waves[w] = v.waves[last]
+            v.waves.truncate(last)
+            continue
+        }
+        // It sheds, and leaves a wet road behind it.
+        if v.dice.roll() < dt * 40.0 {
+            let side = v.dice.between(-s.half, s.half) * 0.9
+            v.puddle(s.x - s.dy * side, s.y + s.dx * side, 0.9, 190)
+            v.splash(s.x - s.dy * side, s.y + s.dx * side, s.z, 2, 2.5, 0.10)
+        }
+        v.waves[w] = s
+        w += 1
+    }
+    let r: u64 = 0
+    while r < v.rings.len() {
+        v.rings[r].left -= dt
+        if v.rings[r].left <= 0.0 {
+            let last = v.rings.len() - 1
+            v.rings[r] = v.rings[last]
+            v.rings.truncate(last)
+            continue
+        }
+        r += 1
+    }
+}
+
+/// Blood dries, a few tiles a frame.
+fn View.dry(mut v: View) {
+    for _ in 0..10u64 {
+        let t = v.drying
+        v.drying = (v.drying + 1) % 4096
+        let first = t / 64 * 16 * 1024 + t % 64 * 16
+        let changed = false
+        for y in 0..16u64 {
+            for i in first + y * 1024..first + y * 1024 + 16 {
+                if v.wet[i] == 0 { continue }
+                changed = true
+                v.wet[i] = if v.wet[i] > 14 { v.wet[i] - 14 } else { 0 }
+            }
+        }
+        if changed { v.spoil(t) }
+    }
+}

@@ -1,0 +1,226 @@
+namespace royale.view
+
+/// A page and an arena with the wire between them.
+struct Pair { world: royale.hell.World, eye: royale.hell.Viewer, view: View }
+
+priv fn meet(souls: u64, budget: u64) -> Pair {
+    let world = royale.hell.World.new(11, souls)
+    let id = world.join("Ann") ?? 0
+    let eye = royale.hell.Viewer.new(id)
+    eye.budget = budget
+    Pair { world: move world, eye: move eye, view: View.new(1) }
+}
+
+/// Runs a tick, and tells the page when the arena would.
+priv fn Pair.tick(mut p: Pair) {
+    p.world.step()
+    if !p.world.due() { return }
+    let out = std.bytes.Bytes.new()
+    p.world.tell(mut p.eye, mut out)
+    p.view.heard(out.view_of())
+}
+
+test "the page's ground is the arena's" {
+    let p = meet(300, 0)
+    for _ in 0..1201u64 { p.tick() }
+    // Told every second tick: stop on one.
+    while !p.world.due() { p.tick() }
+    assert p.view.ready && p.view.seed == p.world.ground.seed
+    assert p.world.ground.dead() > 500
+    let wrong: u64 = 0
+    for i in 0..royale.hell.SIDE * royale.hell.SIDE { if p.view.ground.top[i] != p.world.ground.top[i] || p.view.ground.kind[i] != p.world.ground.kind[i] { wrong += 1 } }
+    assert wrong == 0
+}
+
+test "on a thin wire the ground underfoot comes first" {
+    let p = meet(300, royale.hell.BUDGET)
+    for _ in 0..1800u64 { p.tick() }
+    while !p.world.due() { p.tick() }
+    let b = p.world.souls[p.eye.id.to_u64()].body
+    let wrong: u64 = 0
+    let seen: u64 = 0
+    for oy in 0..80u64 {
+        for ox in 0..80u64 {
+            let i = royale.hell.column(b.x + ox.to_f32() * 0.5 - 20.0, b.y + oy.to_f32() * 0.5 - 20.0)
+            seen += 1
+            if p.view.ground.top[i] != p.world.ground.top[i] { wrong += 1 }
+        }
+    }
+    assert wrong * 50 < seen
+}
+
+test "everyone near is seen where they are" {
+    let p = meet(400, 0)
+    for _ in 0..600u64 { p.tick() }
+    while !p.world.due() { p.tick() }
+    let me = p.world.souls[p.eye.id.to_u64()].body
+    for i in 0..400u64 {
+        let s = p.world.souls[i]
+        if i == p.eye.id.to_u64() || !s.up() || royale.hell.far(s.body, me) > 40.0 { continue }
+        let o = p.view.seen[i]
+        assert o.known && o.rank == s.rank
+        assert std.f32.abs(o.tx - s.body.x) < 1.5 && std.f32.abs(o.ty - s.body.y) < 1.5
+    }
+    assert p.view.name(p.eye.id) == "you"
+}
+
+test "running ahead of the arena ends where the arena does" {
+    // Alone, as being shoved can't be foreseen. Every word takes four ticks each way.
+    let p = meet(2, 0)
+    for i in 0..2u64 { if i != p.eye.id.to_u64() { p.world.souls[i].life = royale.hell.Life.Gone; p.world.souls[i].back = 100000.0 } }
+    let up: Vec<Vec<u8>> = []
+    let down: Vec<Vec<u8>> = []
+    let stick: [f32; 6] = [0.3, 1.0, 0.01, 0.0, 0.0, 0.0]
+    let worst: f32 = 0.0
+    for t in 0..600u64 {
+        p.world.step()
+        let out = std.bytes.Bytes.new()
+        if p.world.due() { p.world.tell(mut p.eye, mut out) }
+        down.push(bytes(out))
+        if t >= 4 { p.view.heard(down[t - 4]) }
+        if p.view.ready {
+            stick[4] = if t % 90 == 60 { royale.hell.B_JUMP.to_f32() } else if t % 90 == 20 { royale.hell.B_DASH.to_f32() } else { 0.0 }
+            p.view.play(royale.hell.TICK, stick)
+            let said = std.bytes.Bytes.new()
+            p.view.act(mut said)
+            up.push(bytes(said))
+        } else { up.push([]) }
+        if t >= 4 { p.world.hear(p.eye.id, up[t - 4]) }
+        p.view.move_all(royale.hell.TICK)
+        if t > 200 { worst = std.f32.max(worst, std.f32.sqrt(p.view.me.ex * p.view.me.ex + p.view.me.ey * p.view.me.ey)) }
+    }
+    // A dash is only seen when the arena says so; the rest is foreseen.
+    assert worst < 3.0
+}
+
+priv fn bytes(b: std.bytes.Bytes) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for x in b.view_of() { out.push(x) }
+    out
+}
+
+test "a lying arena can't break the page" {
+    let p = meet(50, 0)
+    for _ in 0..40u64 { p.tick() }
+    let dice = royale.hell.Dice.new(8)
+    for _ in 0..500u64 {
+        let junk = std.bytes.Bytes.new()
+        for _ in 0..1 + dice.below(3) {
+            let n = dice.below(200)
+            junk.push_byte(2 + dice.below(9).to_u8())
+            junk.push_u24_le(n.to_u32())
+            for _ in 0..n { junk.push_byte(dice.below(256).to_u8()) }
+        }
+        p.view.heard(junk.view_of())
+        p.view.move_all(0.016)
+        p.view.move_bits(0.016)
+    }
+    assert p.view.bits.len() <= MOST_BITS
+    let b = p.view.me.body
+    assert b.x >= 1.0 && b.x < royale.hell.WORLD && b.y >= 1.0 && b.y < royale.hell.WORLD
+}
+
+test "bedrock is the same everywhere" {
+    // tools/check.mjs asks the page's own WebAssembly for these.
+    assert rock_sum(1) == 1128274524
+    assert rock_sum(18446744073709551557) == 1728047094
+}
+
+test "both ends of the wire remember the same demons, to the last bit" {
+    for budget in [0u64, royale.hell.LEAST_BUDGET, royale.hell.BUDGET] {
+        let p = meet(900, budget)
+        for t in 0..700u64 {
+            // The great move, shrink, leap and die in ways that a quiet arena seldom sees.
+            if t % 97 == 5 { p.world.souls[7 + t % 11].power = 1500.0 }
+            p.tick()
+            if !p.world.due() { continue }
+            let me = p.world.souls[p.eye.id.to_u64()].body
+            let near = 28.0 * p.eye.zoom
+            for i in 0..900u64 {
+                assert p.view.told[i] == p.eye.told[i]
+                let s = p.world.souls[i]
+                if i == p.eye.id.to_u64() || s.life == royale.hell.Life.Gone { continue }
+                if royale.hell.far(s.body, me) < near { assert p.view.told[i] == s.told() }
+            }
+        }
+    }
+}
+
+test "any ground survives the wire" {
+    let p = meet(20, 0)
+    p.tick()
+    let dice = royale.hell.Dice.new(5)
+    for _ in 0..150000u64 {
+        let i = dice.below(royale.hell.SIDE * royale.hell.SIDE)
+        let room = 255 - p.world.ground.base[i].to_u64()
+        let h = std.num.min(dice.below(if dice.below(4) == 0 { 256 } else { 9 }), room)
+        p.world.ground.put(i, p.world.ground.base[i] + h.to_u8(), if h == 0 { royale.hell.ROCK } else { dice.below(4).to_u8() })
+    }
+    let eye = royale.hell.Viewer.new(p.eye.id)
+    eye.budget = 0
+    let view = View.new(1)
+    for _ in 0..80u64 {
+        let out = std.bytes.Bytes.new()
+        p.world.tell(mut eye, mut out)
+        view.heard(out.view_of())
+    }
+    for i in 0..royale.hell.SIDE * royale.hell.SIDE {
+        assert view.ground.top[i] == p.world.ground.top[i] && view.ground.kind[i] == p.world.ground.kind[i]
+    }
+}
+
+/// Runs through an old battlefield and gives how hard the camera is shaken: up and down, and in and
+/// out, in m/s2, and the furthest it strays from the player's own height.
+priv fn shaken(seed: u64) -> (f32, f32, f32) {
+    let p = meet(2, 0)
+    for i in 0..2u64 { if i != p.eye.id.to_u64() { p.world.souls[i].life = royale.hell.Life.Gone; p.world.souls[i].back = 100000.0 } }
+    let dice = royale.hell.Dice.new(seed)
+    for _ in 0..60000u64 {
+        let i = dice.below(royale.hell.SIDE * royale.hell.SIDE)
+        let h = 1 + dice.below(2)
+        if p.world.ground.top[i] < 60 { p.world.ground.put(i, p.world.ground.top[i] + h.to_u8(), royale.hell.FLESH) }
+    }
+    let was: [f32; 6] = [0.0; 6]
+    let up: f32 = 0.0
+    let along: f32 = 0.0
+    let stray: f32 = 0.0
+    let n: f32 = 0.0
+    let stick: [f32; 6] = [0.0, 1.0, 0.004, 0.0, 0.0, 0.0]
+    // Two pictures to every step, as on most screens.
+    for t in 0..2400u64 {
+        if t % 2 == 0 {
+            p.world.step()
+            let out = std.bytes.Bytes.new()
+            if p.world.due() { p.world.tell(mut p.eye, mut out); p.view.heard(out.view_of()) }
+            if !p.view.ready { continue }
+        }
+        if !p.view.ready { continue }
+        p.view.play(1.0 / 60.0, stick)
+        if t % 2 == 0 {
+            let said = std.bytes.Bytes.new()
+            p.view.act(mut said)
+            p.world.hear(p.eye.id, said.view_of())
+        }
+        p.view.move_all(1.0 / 60.0)
+        p.view.shake = 0.0
+        p.view.aim(if t % 2 == 0 { 0.5 } else { 1.0 }, 1280.0, 720.0, 1.0 / 60.0)
+        let (mx, my, mz) = p.view.my_place(if t % 2 == 0 { 0.5 } else { 1.0 })
+        let c = p.view.cam
+        let d = std.f32.sqrt((c.x - mx) * (c.x - mx) + (c.y - my) * (c.y - my))
+        if t > 600 {
+            up += std.f32.abs(c.z - 2.0 * was[0] + was[1]) * 3600.0
+            along += std.f32.abs(d - 2.0 * was[2] + was[3]) * 3600.0
+            stray = std.f32.max(stray, std.f32.abs(c.z - mz))
+            n += 1.0
+        }
+        was = [c.z, was[0], d, was[2], 0.0, 0.0]
+    }
+    (up / n, along / n, stray)
+}
+
+test "running over the dead doesn't rattle the camera" {
+    for seed in 1..4u64 {
+        let (up, along, stray) = shaken(seed)
+        assert (up < 8.0 && along < 12.0 && stray < 12.0) || "$up $along $stray" == ""
+    }
+}

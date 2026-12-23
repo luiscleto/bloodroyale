@@ -1,0 +1,7 @@
+/// Measures what players on thin wires are sent.
+Package {
+    name: "royale.wire"
+    version: "0.1.0"
+    entry: "royale.wire.main"
+    deps: [Dep { name: "royale.hell", source: .Path { path: "../../hell" } }]
+}

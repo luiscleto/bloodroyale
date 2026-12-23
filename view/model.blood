@@ -1,0 +1,266 @@
+/// A demon, sculpted from boxes and eggs and then cut into voxels. It faces +x, its left is +y, and it
+/// stands on z = 0. Each rank adds to it; nothing is ever taken away.
+namespace royale.view
+
+/// Parts that move on their own. The shader knows where each is hinged.
+const TORSO: u32 = 0
+const HEAD: u32 = 1
+const ARM_L: u32 = 2
+const ARM_R: u32 = 3
+const LEG_L: u32 = 4
+const LEG_R: u32 = 5
+const TAIL: u32 = 6
+const WING_L: u32 = 7
+const WING_R: u32 = 8
+const AXE: u32 = 9
+const JAW: u32 = 10
+
+/// What a voxel is made of.
+const SKIN: u32 = 0
+const HORN: u32 = 1
+const IRON: u32 = 2
+const HIDE: u32 = 3
+const EMBER: u32 = 4
+const BLADE: u32 = 5
+const PLATE: u32 = 6
+const WEB: u32 = 7
+
+@derive(Copy)
+struct Lump {
+    part: u32, from: u32, stuff: u32
+    egg: bool
+    x: f32, y: f32, z: f32
+    hx: f32, hy: f32, hz: f32
+}
+
+struct Clay { lumps: Vec<Lump>, part: u32, from: u32 }
+
+priv fn Clay.at(mut c: Clay, part: u32, from: u32) { c.part = part; c.from = from }
+
+priv fn Clay.lump(mut c: Clay, stuff: u32, egg: bool, x: f32, y: f32, z: f32, hx: f32, hy: f32, hz: f32) {
+    c.lumps.push(Lump { part: c.part, from: c.from, stuff, egg, x, y, z, hx, hy, hz })
+}
+
+/// A curved spike of `n` lumps from one point towards another, bending by `(bx, by, bz)`.
+priv fn Clay.spike(mut c: Clay, stuff: u32, x: f32, y: f32, z: f32, dx: f32, dy: f32, dz: f32, bx: f32, by: f32, bz: f32, wide: f32) {
+    let n: u64 = 9
+    for k in 0..n {
+        let t = k.to_f32() / (n - 1).to_f32()
+        let r = wide * (1.0 - 0.75 * t)
+        c.lump(stuff, true, x + dx * t + bx * t * t, y + dy * t + by * t * t, z + dz * t + bz * t * t, r, r, r)
+    }
+}
+
+priv fn sculpt() -> Vec<Lump> {
+    let c = Clay { lumps: [], part: 0, from: 0 }
+    // Beast: hunched, all shoulders and forearms.
+    c.at(TORSO, 0)
+    c.lump(SKIN, true, 0.0, 0.0, 0.98, 0.22, 0.27, 0.24)
+    c.lump(SKIN, true, 0.10, 0.0, 1.32, 0.28, 0.42, 0.30)
+    c.lump(SKIN, true, 0.02, 0.0, 1.50, 0.22, 0.34, 0.18)
+    c.lump(SKIN, true, 0.24, 0.16, 1.38, 0.12, 0.17, 0.14)
+    c.lump(SKIN, true, 0.24, -0.16, 1.38, 0.12, 0.17, 0.14)
+    c.lump(HIDE, false, 0.0, 0.0, 0.84, 0.21, 0.27, 0.07)
+    c.lump(HIDE, false, 0.19, 0.0, 0.66, 0.035, 0.13, 0.17)
+    c.lump(HIDE, false, -0.19, 0.0, 0.68, 0.035, 0.15, 0.16)
+    c.lump(HORN, true, 0.23, 0.0, 0.84, 0.07, 0.08, 0.08)
+    c.at(HEAD, 0)
+    c.lump(SKIN, true, 0.30, 0.0, 1.66, 0.19, 0.165, 0.17)
+    c.lump(SKIN, true, 0.42, 0.0, 1.61, 0.12, 0.12, 0.09)
+    c.lump(EMBER, false, 0.475, 0.075, 1.70, 0.035, 0.035, 0.022)
+    c.lump(EMBER, false, 0.475, -0.075, 1.70, 0.035, 0.035, 0.022)
+    c.spike(HORN, 0.26, 0.13, 1.79, -0.02, 0.10, 0.13, 0.05, 0.0, 0.05, 0.055)
+    c.spike(HORN, 0.26, -0.13, 1.79, -0.02, -0.10, 0.13, 0.05, 0.0, 0.05, 0.055)
+    c.at(JAW, 0)
+    c.lump(SKIN, true, 0.40, 0.0, 1.51, 0.13, 0.115, 0.05)
+    for k in 0..4u64 { c.lump(HORN, false, 0.505, -0.075 + 0.05 * k.to_f32(), 1.56, 0.02, 0.014, 0.035) }
+    for side in [1.0f32, -1.0] {
+        let left = side > 0.0
+        c.at(if left { ARM_L } else { ARM_R }, 0)
+        c.lump(SKIN, true, 0.08, 0.46 * side, 1.42, 0.17, 0.16, 0.18)
+        c.lump(SKIN, true, 0.09, 0.52 * side, 1.18, 0.11, 0.11, 0.19)
+        c.lump(SKIN, true, 0.13, 0.54 * side, 0.90, 0.13, 0.13, 0.20)
+        c.lump(HIDE, true, 0.13, 0.54 * side, 0.86, 0.14, 0.14, 0.07)
+        c.lump(SKIN, true, 0.17, 0.54 * side, 0.68, 0.10, 0.10, 0.10)
+        for k in 0..3u64 { c.lump(HORN, true, 0.25, (0.48 + 0.06 * k.to_f32()) * side, 0.60, 0.035, 0.022, 0.06) }
+        c.at(if left { LEG_L } else { LEG_R }, 0)
+        c.lump(SKIN, true, 0.03, 0.17 * side, 0.68, 0.17, 0.15, 0.22)
+        c.lump(SKIN, true, 0.02, 0.18 * side, 0.36, 0.10, 0.10, 0.20)
+        c.lump(SKIN, true, -0.05, 0.18 * side, 0.20, 0.08, 0.08, 0.12)
+        c.lump(HORN, false, 0.05, 0.18 * side, 0.055, 0.14, 0.09, 0.055)
+    }
+    c.at(AXE, 0)
+    c.lump(HIDE, false, 0.17, -0.54, 0.95, 0.035, 0.035, 0.62)
+    c.lump(IRON, false, 0.36, -0.54, 1.40, 0.16, 0.028, 0.10)
+    c.lump(IRON, false, 0.46, -0.54, 1.40, 0.055, 0.024, 0.20)
+    c.lump(IRON, false, 0.05, -0.54, 1.40, 0.10, 0.028, 0.05)
+
+    // Monster: real horns, and spines.
+    c.at(HEAD, 1)
+    for side in [1.0f32, -1.0] { c.spike(HORN, 0.24, 0.13 * side, 1.80, -0.10, 0.34 * side, 0.12, 0.26, -0.06 * side, 0.30, 0.07) }
+    c.at(TORSO, 1)
+    for k in 0..4u64 { let t = k.to_f32(); c.spike(HORN, -0.16, 0.0, 1.05 + 0.16 * t, -0.20, 0.0, 0.10, -0.04, 0.0, 0.06, 0.05) }
+    c.at(AXE, 1)
+    c.lump(IRON, false, 0.52, -0.54, 1.40, 0.05, 0.024, 0.29)
+    c.lump(BLADE, false, 0.585, -0.54, 1.40, 0.025, 0.02, 0.31)
+
+    // Devil: a tail, shoulder spikes, and a blade that has started to bleed.
+    c.at(TAIL, 2)
+    for k in 0..12u64 {
+        let t = k.to_f32() / 11.0
+        let r = 0.095 * (1.0 - 0.65 * t)
+        c.lump(SKIN, true, -0.18 - 0.95 * t, 0.0, 0.86 - 0.55 * t + 0.42 * t * t, r, r, r)
+    }
+    c.spike(HORN, -1.10, 0.0, 0.74, -0.20, 0.0, 0.12, 0.0, 0.0, 0.05, 0.09)
+    for side in [1.0f32, -1.0] {
+        c.at(if side > 0.0 { ARM_L } else { ARM_R }, 2)
+        for k in 0..3u64 { let t = k.to_f32() - 1.0; c.spike(HORN, 0.08 + 0.12 * t, 0.50 * side, 1.55, 0.05 * t, 0.17 * side, 0.20, 0.0, 0.02 * side, 0.08, 0.055) }
+    }
+    c.at(AXE, 2)
+    c.lump(BLADE, false, 0.60, -0.54, 1.40, 0.05, 0.022, 0.40)
+    c.lump(BLADE, false, 0.54, -0.54, 1.78, 0.06, 0.022, 0.07)
+    c.lump(BLADE, false, 0.54, -0.54, 1.02, 0.06, 0.022, 0.07)
+    c.lump(BLADE, false, 0.17, -0.54, 1.68, 0.03, 0.03, 0.18)
+
+    // Tyrant: plates, somebody's skull on each shoulder, and a crown.
+    c.at(TORSO, 3)
+    c.lump(PLATE, true, 0.16, 0.0, 1.30, 0.27, 0.40, 0.22)
+    c.lump(EMBER, false, 0.425, 0.0, 1.30, 0.02, 0.035, 0.12)
+    c.lump(PLATE, false, 0.0, 0.0, 0.90, 0.25, 0.31, 0.06)
+    for side in [1.0f32, -1.0] {
+        c.at(if side > 0.0 { ARM_L } else { ARM_R }, 3)
+        c.lump(PLATE, true, 0.07, 0.52 * side, 1.52, 0.23, 0.20, 0.15)
+        c.lump(HORN, true, 0.22, 0.56 * side, 1.56, 0.12, 0.10, 0.12)
+        c.lump(EMBER, false, 0.33, 0.52 * side, 1.58, 0.02, 0.025, 0.025)
+        c.lump(EMBER, false, 0.33, 0.60 * side, 1.58, 0.02, 0.025, 0.025)
+        c.lump(PLATE, true, 0.13, 0.55 * side, 0.92, 0.16, 0.16, 0.16)
+        c.at(if side > 0.0 { LEG_L } else { LEG_R }, 3)
+        c.lump(PLATE, true, 0.07, 0.18 * side, 0.45, 0.12, 0.12, 0.15)
+    }
+    c.at(HEAD, 3)
+    for k in 0..5u64 { let a = k.to_f32() * 0.5 - 1.0; c.spike(HORN, 0.28 - 0.1 * std.f32.abs(a), 0.15 * a, 1.80, -0.04, 0.05 * a, 0.24 - 0.05 * std.f32.abs(a), 0.0, 0.0, 0.04, 0.035) }
+
+    // Horror: a mouth where the chest was, and a second blade.
+    c.at(TORSO, 4)
+    c.lump(EMBER, true, 0.36, 0.0, 1.22, 0.13, 0.27, 0.13)
+    for k in 0..6u64 {
+        let y = -0.225 + 0.09 * k.to_f32()
+        c.spike(HORN, 0.47, y, 1.35, 0.03, 0.0, -0.11, 0.0, 0.0, 0.0, 0.03)
+        c.spike(HORN, 0.47, y, 1.08, 0.03, 0.0, 0.11, 0.0, 0.0, 0.0, 0.03)
+    }
+    for side in [1.0f32, -1.0] { for k in 0..3u64 { let t = k.to_f32(); c.spike(HORN, -0.12, 0.20 * side, 1.25 + 0.14 * t, -0.42, 0.24 * side, 0.22, 0.08, 0.05 * side, 0.22, 0.06) } }
+    c.at(AXE, 4)
+    c.lump(BLADE, false, -0.10, -0.54, 1.40, 0.10, 0.026, 0.16)
+    c.lump(BLADE, false, -0.22, -0.54, 1.40, 0.06, 0.022, 0.36)
+    c.lump(BLADE, false, 0.68, -0.54, 1.40, 0.05, 0.020, 0.50)
+
+    // Titan: wings, and horns that would not fit through a door.
+    for side in [1.0f32, -1.0] {
+        c.at(if side > 0.0 { WING_L } else { WING_R }, 5)
+        c.spike(HORN, -0.16, 0.14 * side, 1.50, -0.30, 0.85 * side, 0.95, 0.0, 0.25 * side, -0.05, 0.08)
+        for f in 0..5u64 {
+            let t = f.to_f32() / 4.0
+            let ex = -0.46 - 0.16 * t
+            let ey = (1.24 - 0.55 * t) * side
+            let ez = 2.40 - 0.30 * t
+            c.spike(HORN, ex, ey, ez, -0.14, (0.50 - 0.75 * t) * side, -1.32 + 0.15 * t, 0.0, 0.0, 0.0, 0.045)
+            for k in 0..9u64 {
+                let u = k.to_f32() / 8.0
+                c.lump(WEB, false, ex - 0.12 * u, ey + (0.50 - 0.75 * t) * u * side, ez - (1.25 - 0.15 * t) * u, 0.03, 0.115 - 0.04 * u, 0.09)
+            }
+        }
+    }
+    c.at(HEAD, 5)
+    for side in [1.0f32, -1.0] { c.spike(HORN, 0.22, 0.15 * side, 1.84, -0.30, 0.42 * side, 0.30, 0.55, 0.10 * side, 0.45, 0.10) }
+
+    // God: a halo of skulls.
+    c.at(HEAD, 6)
+    for k in 0..12u64 {
+        let (sin, cos) = std.f32.sin_cos(k.to_f32() * 0.5235988)
+        c.lump(HORN, true, 0.06, 0.85 * cos, 2.05 + 0.85 * sin, 0.10, 0.12, 0.13)
+        c.lump(EMBER, false, 0.17, 0.85 * cos + 0.05, 2.07 + 0.85 * sin, 0.02, 0.025, 0.025)
+        c.lump(EMBER, false, 0.17, 0.85 * cos - 0.05, 2.07 + 0.85 * sin, 0.02, 0.025, 0.025)
+    }
+    c.lumps
+}
+
+/// The demon cut into cubes of side `cell`: 4 numbers a corner, 6 corners a face. The fourth number
+/// packs part, stuff, rank and which way the face looks.
+pub fn demon(cell: f32) -> Vec<f32> {
+    let lumps = sculpt()
+    let out: Vec<f32> = []
+    // By rank, so that a Beast is drawn without the parts it hasn't grown.
+    for from in 0..7u32 {
+        for part in 0..11u32 {
+            let mine: Vec<Lump> = []
+            for l in lumps { if l.part == part && l.from == from { mine.push(l) } }
+            if mine.len() > 0 { carve(mine, cell, mut out) }
+        }
+    }
+    out
+}
+
+priv fn carve(lumps: [Lump], cell: f32, mut out: Vec<f32>) {
+    let lo: [f32; 3] = [99.0; 3]
+    let hi: [f32; 3] = [-99.0; 3]
+    for l in lumps {
+        let c = [l.x, l.y, l.z]
+        let h = [l.hx, l.hy, l.hz]
+        for k in 0..3u64 {
+            lo[k] = std.f32.min(lo[k], c[k] - h[k])
+            hi[k] = std.f32.max(hi[k], c[k] + h[k])
+        }
+    }
+    // One empty layer all round, on a lattice every part shares.
+    let first: [f32; 3] = [0.0; 3]
+    let n: [u64; 3] = [0; 3]
+    for k in 0..3u64 {
+        first[k] = std.f32.floor(lo[k] / cell) * cell - cell
+        n[k] = ((hi[k] - first[k]) / cell).to_u64() + 3
+    }
+    let grid: Vec<u8> = Vec.filled(n[0] * n[1] * n[2], 0u8)
+    for l in lumps {
+        // Thin things stay at least one voxel thick, however coarse the cut.
+        let hx = std.f32.max(l.hx, cell * 0.51)
+        let hy = std.f32.max(l.hy, cell * 0.51)
+        let hz = std.f32.max(l.hz, cell * 0.51)
+        for iz in 0..n[2] {
+            let dz = std.f32.abs(first[2] + (iz.to_f32() + 0.5) * cell - l.z) / hz
+            if dz > 1.0 { continue }
+            for iy in 0..n[1] {
+                let dy = std.f32.abs(first[1] + (iy.to_f32() + 0.5) * cell - l.y) / hy
+                if dy > 1.0 { continue }
+                for ix in 0..n[0] {
+                    let dx = std.f32.abs(first[0] + (ix.to_f32() + 0.5) * cell - l.x) / hx
+                    if dx > 1.0 || (l.egg && dx * dx + dy * dy + dz * dz > 1.0) { continue }
+                    grid[(iz * n[1] + iy) * n[0] + ix] = l.stuff.to_u8() + 1
+                }
+            }
+        }
+    }
+    let stride: [u64; 3] = [1, n[0], n[0] * n[1]]
+    for iz in 1..n[2] - 1 {
+        for iy in 1..n[1] - 1 {
+            for ix in 1..n[0] - 1 {
+                let i = (iz * n[1] + iy) * n[0] + ix
+                if grid[i] == 0 { continue }
+                for side in 0..6u64 {
+                    let axis = side / 2
+                    let up = side % 2 == 0
+                    if grid[if up { i + stride[axis] } else { i - stride[axis] }] != 0 { continue }
+                    let word = lumps[0].part + (grid[i] - 1).to_u32() * 16 + lumps[0].from * 256 + side.to_u32() * 2048
+                    let u = (axis + 1) % 3
+                    let v = (axis + 2) % 3
+                    for corner in (if up { [0u64, 1, 2, 2, 1, 3] } else { [0u64, 2, 1, 1, 2, 3] }) {
+                        let p: [f32; 3] = [ix.to_f32(), iy.to_f32(), iz.to_f32()]
+                        if up { p[axis] += 1.0 }
+                        p[u] += (corner & 1).to_f32()
+                        p[v] += (corner >> 1).to_f32()
+                        for k in 0..3u64 { out.push(first[k] + p[k] * cell) }
+                        out.push(word.to_f32())
+                    }
+                }
+            }
+        }
+    }
+}

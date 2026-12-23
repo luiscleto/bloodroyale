@@ -1,0 +1,58 @@
+/// What players on thin wires get: bytes, how many demons each frame, and how stale the ground is.
+namespace royale.wire
+
+pub fn main() {
+    provide { std.sys.Host } {
+        let souls = std.num.parse_u64(std.sys.Env.arg(0) ?? "3000") ?? 3000
+        {
+            let players: u64 = if souls <= 3000 { 50 } else { 300 }
+            let w = royale.hell.World.new(9, souls)
+            for _ in 0..1500u64 { w.step() }
+            let eyes: Vec<royale.hell.Viewer> = []
+            for k in 0..players { if w.join("P$k") is .Some(id) { eyes.push(royale.hell.Viewer.new(id)) } }
+            let bytes: u64 = 0
+            let frames: u64 = 0
+            let zoom: f64 = 0.0
+            let stale: u64 = 0
+            let near_stale: u64 = 0
+            let first: u64 = 0
+            let most: u64 = 0
+            let kinds: Vec<u64> = Vec.filled(16, 0u64)
+            for t in 0..900u64 {
+                for k in 0..eyes.len() {
+                    let i = eyes[k].id.to_u64()
+                    let a = (t / 60 + k).to_f32()
+                    w.souls[i].want = royale.hell.Want { mx: std.f32.cos(a), my: std.f32.sin(a), yaw: a, far: 10.0, buttons: if t % 15 < 8 { 1 } else { 0 } }
+                }
+                w.step()
+                if !w.due() { continue }
+                for k in 0..eyes.len() {
+                    let out = std.bytes.Bytes.new()
+                    w.tell(mut eyes[k], mut out)
+                    if t < 60 { first += out.len(); continue }
+                    most = std.num.max(most, out.len())
+                    let b = out.view_of()
+                    let at: u64 = 0
+                    while at + 4 <= b.len() { let long = royale.hell.u24_at(b, at + 1).to_u64() + 4; kinds[b[at].to_u64() & 15] += long; at += long }
+                    bytes += out.len()
+                    frames += 1
+                    zoom += eyes[k].zoom.to_f64()
+                    if t % 60 < 2 {
+                        let b = w.souls[eyes[k].id.to_u64()].body
+                        for n in 0..4096u64 {
+                            if eyes[k].synced[n] { continue }
+                            stale += 1
+                            let dx = (n % 64).to_f32() * 8.0 + 4.0 - b.x
+                            let dy = (n / 64).to_f32() * 8.0 + 4.0 - b.y
+                            if dx * dx + dy * dy < 1600.0 { near_stale += 1 }
+                        }
+                    }
+                }
+            }
+            let f = frames.to_f64()
+            let names = ["", "hello", "demons", "columns", "tiles", "events", "board", "names", "hall", "shots"]
+            for k in 1..10u64 { if kinds[k] > 0 { std.sys.Stdio.eprintln("  ${names[k]} ${kinds[k].to_f64() / f * 15.0 / 1024.0}") } }
+            std.sys.Stdio.eprintln("$souls souls, ${eyes.len()} players: ${bytes.to_f64() / f * 15.0 / 1024.0} KB/s, most in a frame $most, first 2 s ${first.to_f64() / eyes.len().to_f64() / 1024.0} KB, sight ${zoom / f}, stale tiles ${stale.to_f64() / f * 30.0} of 4096, within 40 m ${near_stale.to_f64() / f * 30.0}")
+        }
+    }
+}

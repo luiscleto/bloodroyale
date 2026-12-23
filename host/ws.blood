@@ -1,0 +1,155 @@
+/// RFC 6455 WebSocket handshake and frame coding.
+namespace royale.host
+
+pub const WS_OP_CONT: u8 = 0
+pub const WS_OP_TEXT: u8 = 1
+pub const WS_OP_BINARY: u8 = 2
+pub const WS_OP_CLOSE: u8 = 8
+pub const WS_OP_PING: u8 = 9
+pub const WS_OP_PONG: u8 = 10
+
+pub const WS_CLOSE_NORMAL: u16 = 1000
+pub const WS_CLOSE_PROTOCOL: u16 = 1002
+pub const WS_CLOSE_POLICY: u16 = 1008
+pub const WS_CLOSE_TOO_BIG: u16 = 1009
+pub const WS_CLOSE_TRY_AGAIN: u16 = 1013
+
+const WS_GUID: str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+pub struct WsFrame {
+    pub fin: bool
+    pub opcode: u8
+    pub payload: std.bytes.Bytes
+}
+
+pub enum WsDecoded {
+    Incomplete
+    Frame { frame: WsFrame, consumed: u64 }
+    TooLarge { len: u64 }
+    Malformed
+}
+
+/// Computes `Sec-WebSocket-Accept` per RFC 6455 section 4.2.2.
+pub fn ws_accept_key(key: str) -> str {
+    let trimmed: view str = key.trim()
+    let combined = std.bytes.Bytes.new()
+    combined.push_str(trimmed)
+    combined.push_str(WS_GUID)
+    let digest = std.crypto.sha1(combined.view_of())
+    std.enc.base64_str(digest[0..20], std.enc.Base64.Standard)
+}
+
+/// Encodes one RFC 6455 frame into `out`. Server frames pass `mask: .None`.
+pub fn ws_encode_frame(
+    mut out: std.bytes.Bytes,
+    fin: bool,
+    opcode: u8,
+    payload: [u8],
+    mask: Option<[u8; 4]>,
+) {
+    let b0: u8 = (if fin { 0x80u8 } else { 0u8 }) | (opcode & 0x0fu8)
+    out.push_byte(b0)
+    let mbit: u8 = if mask is .Some(_) { 0x80u8 } else { 0u8 }
+    let n = payload.len()
+    if n < 126u64 {
+        out.push_byte(mbit | n.to_u8())
+    } else if n <= 65535u64 {
+        out.push_byte(mbit | 126u8)
+        out.push_u16_be(n.to_u16())
+    } else {
+        out.push_byte(mbit | 127u8)
+        out.push_u64_be(n)
+    }
+    match mask {
+        .None => out.push_bytes(payload)
+        .Some(m) => {
+            out.push_bytes(m[0..4])
+            for i in 0..n {
+                out.push_byte(payload[i] ^ m[i & 3u64])
+            }
+        }
+    }
+}
+
+/// Encodes an unmasked close frame with a 16-bit status code and optional reason.
+pub fn ws_encode_close(mut out: std.bytes.Bytes, code: u16, reason: str) {
+    let body = std.bytes.Bytes.new()
+    body.push_u16_be(code)
+    let max_reason = std.num.min(reason.len(), 123u64)
+    body.push_str_range(reason, 0, max_reason)
+    ws_encode_frame(mut out, true, WS_OP_CLOSE, body.view_of(), .None)
+}
+
+priv fn valid_opcode(op: u8) -> bool {
+    op == WS_OP_CONT || op == WS_OP_TEXT || op == WS_OP_BINARY ||
+        op == WS_OP_CLOSE || op == WS_OP_PING || op == WS_OP_PONG
+}
+
+/// Decodes one RFC 6455 frame from the start of `data`.
+/// Rejects payloads larger than `max_payload` as soon as the length field arrives.
+pub fn ws_decode_frame(data: [u8], max_payload: u64, require_mask: bool) -> WsDecoded {
+    let n = data.len()
+    if n < 2u64 { return .Incomplete }
+    let b0 = data[0]
+    let b1 = data[1]
+    if (b0 & 0x70u8) != 0u8 { return .Malformed }
+    let fin = (b0 & 0x80u8) != 0u8
+    let opcode = b0 & 0x0fu8
+    if !valid_opcode(opcode) { return .Malformed }
+    let control = opcode >= 8u8
+    if control && !fin { return .Malformed }
+
+    let masked = (b1 & 0x80u8) != 0u8
+    if require_mask && !masked { return .Malformed }
+    let len7 = (b1 & 0x7fu8).to_u64()
+
+    let hdr: u64 = 2
+    let plen: u64 = len7
+    if len7 == 126u64 {
+        if n < 4u64 { return .Incomplete }
+        plen = (data[2].to_u64() << 8) | data[3].to_u64()
+        if plen < 126u64 { return .Malformed }
+        hdr = 4
+    } else if len7 == 127u64 {
+        if n < 10u64 { return .Incomplete }
+        if (data[2] & 0x80u8) != 0u8 { return .Malformed }
+        plen = (data[2].to_u64() << 56) | (data[3].to_u64() << 48) |
+            (data[4].to_u64() << 40) | (data[5].to_u64() << 32) |
+            (data[6].to_u64() << 24) | (data[7].to_u64() << 16) |
+            (data[8].to_u64() << 8) | data[9].to_u64()
+        if plen <= 65535u64 { return .Malformed }
+        hdr = 10
+    }
+
+    if control && plen > 125u64 { return .Malformed }
+    if plen > max_payload { return .TooLarge { len: plen } }
+
+    let mask_len: u64 = if masked { 4 } else { 0 }
+    if plen > std.u64.MAX - hdr - mask_len { return .TooLarge { len: plen } }
+    let total = hdr + mask_len + plen
+    if n < total { return .Incomplete }
+
+    let payload = std.bytes.Bytes.new()
+    if plen > 0u64 {
+        let p0 = hdr + mask_len
+        if masked {
+            let m0 = data[hdr]
+            let m1 = data[hdr + 1]
+            let m2 = data[hdr + 2]
+            let m3 = data[hdr + 3]
+            payload.grow(plen)
+            for i in 0..plen {
+                let k = match i & 3u64 {
+                    0u64 => m0
+                    1u64 => m1
+                    2u64 => m2
+                    _ => m3
+                }
+                payload.push_byte(data[p0 + i] ^ k)
+            }
+        } else {
+            payload.push_bytes(data[p0..p0 + plen])
+        }
+    }
+    .Frame { frame: WsFrame { fin, opcode, payload }, consumed: total }
+}

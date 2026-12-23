@@ -1,0 +1,214 @@
+/// The field: a square of columns made of voxels. Bedrock never changes. Everything on top of it was
+/// alive once, slumps like sand, and can be blown apart.
+namespace royale.hell
+
+/// Columns along a side, how wide one is, and how wide they are together, in metres.
+pub const SIDE: u64 = 1024
+pub const VOX: f32 = 0.5
+pub const WORLD: f32 = 512.0
+
+/// What the top voxel of a column is.
+pub const ROCK: u8 = 0
+pub const FLESH: u8 = 1
+pub const BONE: u8 = 2
+pub const GORE: u8 = 3
+
+/// The tallest a heap may grow, in voxels.
+const PEAK: u8 = 230
+
+pub struct Ground {
+    pub seed: u64
+    /// Height of the bedrock, height of the whole column, and what is on top.
+    pub base: Vec<u8>
+    pub top: Vec<u8>
+    pub kind: Vec<u8>
+    /// Columns that changed since somebody last emptied this, each once.
+    pub dirty: Vec<u32>
+    pub marked: Vec<bool>
+}
+
+/// Columns along the side of a tile, and tiles along the arena.
+pub const TILE: u64 = 16
+pub const TILES: u64 = 64
+
+pub fn tile_of(column: u64) -> u64 { column / SIDE / TILE * TILES + column % SIDE / TILE }
+
+pub fn Ground.new(seed: u64) -> Ground {
+    let base = bedrock(seed)
+    Ground {
+        seed, top: base.clone(), base: move base
+        kind: Vec.filled(SIDE * SIDE, ROCK), dirty: [], marked: Vec.filled(SIDE * SIDE, false)
+    }
+}
+
+/// A bowl of mesas, spires and pits, highest in the middle, inside a wall of mountains.
+@overflow(wrap)
+pub fn bedrock(seed: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.filled(SIDE * SIDE, 0u8)
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            let dx = x.to_f32() - 511.5
+            let dy = y.to_f32() - 511.5
+            let r = std.f32.sqrt(dx * dx + dy * dy) / 512.0
+            let wide = bumps(seed, x, y, 128)
+            let hill = bumps(seed + 1, x, y, 40)
+            let fine = bumps(seed + 2, x, y, 9)
+            let h = 27.0 - 15.0 * r * r + (wide - 0.5) * 12.0 + (hill - 0.5) * 7.0 + (fine - 0.5) * 2.4
+            // Mesas have steps on one side and cliffs on the other.
+            let mesa = bumps(seed + 3, x, y, 56)
+            if r > 0.12 && mesa > 0.66 { h += std.f32.floor(std.f32.min((mesa - 0.66) * 90.0, 11.0)) }
+            // Pits already hold blood when the slaughter starts.
+            let pit = bumps(seed + 4, x, y, 72)
+            if r > 0.15 && pit < 0.27 { h -= (0.27 - pit) * 110.0 }
+            // The land climbs to the altar from every side, so that a god can always be made.
+            if r < 0.26 { let k = std.f32.clamp((r - 0.115) / 0.145, 0.0, 1.0); h = 27.0 + (h - 27.0) * k * k }
+            // The altar in the middle: three broad steps.
+            if r < 0.055 { h = 34.0 } else if r < 0.075 { h = 32.0 } else if r < 0.095 { h = 30.0 } else if r < 0.115 { h = 28.0 }
+            // The mountains.
+            if r > 0.9 { h += (r - 0.9) * (r - 0.9) * 9000.0 * (0.6 + fine * 0.5 + hill * 0.5) }
+            out[y * SIDE + x] = std.f32.clamp(h, 1.0, 215.0).to_u8()
+        }
+    }
+    spires(seed, mut out)
+    out
+}
+
+@overflow(wrap)
+priv fn spires(seed: u64, mut out: [u8]) {
+    let dice = Dice.new(seed + 9)
+    for _ in 0..150u64 {
+        let a = dice.between(0.0, std.f32.TAU)
+        let r = dice.between(140.0, 450.0)
+        let (sin, cos) = std.f32.sin_cos(a)
+        let cx = 512.0 + r * cos
+        let cy = 512.0 + r * sin
+        let wide = dice.between(2.0, 5.5)
+        let tall = dice.between(12.0, 46.0)
+        let reach = wide.to_u64() + 2
+        for y in cy.to_u64() - reach..cy.to_u64() + reach + 1 {
+            for x in cx.to_u64() - reach..cx.to_u64() + reach + 1 {
+                let dx = x.to_f32() - cx
+                let dy = y.to_f32() - cy
+                let d = std.f32.sqrt(dx * dx + dy * dy) / wide
+                if d >= 1.0 { continue }
+                let i = y * SIDE + x
+                let h = out[i].to_f32() + tall * (1.0 - d * d) * (0.7 + 0.3 * hash01(seed, x, y))
+                out[i] = std.f32.min(h, 200.0).to_u8()
+            }
+        }
+    }
+}
+
+/// The column under a point. Points outside count as the edge.
+@inline
+pub fn column(x: f32, y: f32) -> u64 {
+    let cx = std.f32.clamp(x / VOX, 0.0, 1023.0).to_u64()
+    let cy = std.f32.clamp(y / VOX, 0.0, 1023.0).to_u64()
+    cy * SIDE + cx
+}
+
+/// The height of the column under a point, in metres.
+@inline
+pub fn step_height(top: [u8], x: f32, y: f32) -> f32 { top[column(x, y)].to_f32() * VOX }
+
+/// The height at a point, smoothed between columns, so that walking doesn't rattle.
+pub fn height(top: [u8], x: f32, y: f32) -> f32 {
+    let fx = std.f32.clamp(x / VOX - 0.5, 0.0, 1021.9)
+    let fy = std.f32.clamp(y / VOX - 0.5, 0.0, 1021.9)
+    let cx = fx.to_u64()
+    let cy = fy.to_u64()
+    let tx = fx - cx.to_f32()
+    let ty = fy - cy.to_f32()
+    let i = cy * SIDE + cx
+    let a = mix(top[i].to_f32(), top[i + 1].to_f32(), tx)
+    let b = mix(top[i + SIDE].to_f32(), top[i + SIDE + 1].to_f32(), tx)
+    mix(a, b, ty) * VOX
+}
+
+priv fn Ground.touch(mut g: Ground, i: u64) {
+    if g.marked[i] { return }
+    g.marked[i] = true
+    g.dirty.push(i.to_u32())
+}
+
+/// Forgets which columns changed.
+pub fn Ground.settle(mut g: Ground) {
+    for i in g.dirty { g.marked[i.to_u64()] = false }
+    g.dirty.clear()
+}
+
+/// Lets one voxel fall on column `i`. It rolls downhill until it lies still.
+pub fn Ground.drop(mut g: Ground, i: u64, kind: u8, mut dice: Dice) {
+    let at = i
+    for _ in 0..48u64 {
+        let x = at % SIDE
+        let y = at / SIDE
+        if x < 1 || y < 1 || x + 2 > SIDE || y + 2 > SIDE { return }
+        // Start looking at a random neighbour, or every heap would lean the same way.
+        let first = dice.below(8)
+        let best = at
+        let low = g.top[at]
+        for k in 0..8u64 {
+            let n = neighbour(at, (first + k) & 7)
+            if g.top[n] < low { low = g.top[n]; best = n }
+        }
+        // Now and then a steeper step holds, which keeps hills rough.
+        let hold: u8 = if dice.roll() < 0.45 { 2 } else { 1 }
+        if g.top[at] - low <= hold { break }
+        at = best
+    }
+    if g.top[at] >= PEAK { return }
+    g.top[at] += 1
+    g.kind[at] = kind
+    g.touch(at)
+}
+
+@inline
+priv fn neighbour(i: u64, k: u64) -> u64 {
+    match k {
+        0 => i + 1
+        1 => i + SIDE
+        2 => i - 1
+        3 => i - SIDE
+        4 => i + SIDE + 1
+        5 => i + SIDE - 1
+        6 => i - SIDE - 1
+        _ => i - SIDE + 1
+    }
+}
+
+/// Takes the top voxel of column `i`, unless it is bedrock.
+pub fn Ground.pluck(mut g: Ground, i: u64) -> Option<u8> {
+    if g.top[i] <= g.base[i] { return .None }
+    let was = g.kind[i]
+    g.top[i] -= 1
+    // Deeper layers are older: mostly bone.
+    g.kind[i] = if g.top[i] == g.base[i] { ROCK } else if (i * 7 + g.top[i].to_u64()) % 3 == 0 { BONE } else { FLESH }
+    g.touch(i)
+    .Some(was)
+}
+
+/// Sets a column to what an arena said it is.
+pub fn Ground.put(mut g: Ground, i: u64, top: u8, kind: u8) {
+    if i >= SIDE * SIDE { return }
+    g.top[i] = top
+    g.kind[i] = kind
+    g.touch(i)
+}
+
+/// Half of every heap rots away between rounds.
+pub fn Ground.rot(mut g: Ground) {
+    for i in 0..SIDE * SIDE {
+        if g.top[i] == g.base[i] { continue }
+        g.top[i] = g.base[i] + (g.top[i] - g.base[i]) / 2
+        g.kind[i] = if g.top[i] == g.base[i] { ROCK } else { BONE }
+        g.touch(i)
+    }
+}
+
+/// How many voxels were once alive.
+pub fn Ground.dead(g: Ground) -> u64 {
+    let sum: u64 = 0
+    for i in 0..SIDE * SIDE { sum += (g.top[i] - g.base[i]).to_u64() }
+    sum
+}

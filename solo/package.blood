@@ -1,0 +1,8 @@
+/// An arena in the browser, for one: the same world a server runs, in a worker of the page.
+Package {
+    name: "royale.solo"
+    version: "0.1.0"
+    caps: []
+    deps: [Dep { name: "royale.hell", source: .Path { path: "../hell" } }]
+    ffi: Ffi { symbols: ["solo_*"] }
+}

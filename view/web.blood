@@ -1,0 +1,301 @@
+/// What the page calls. Every buffer is the page's own.
+namespace royale.view
+
+@export("view_open")
+pub fn view_open(seed: u64) -> u64 { std.hot.box_new<View>(View.new(seed)) }
+
+/// Forgets everything. The number is no good afterwards.
+@export("view_close")
+pub fn view_close(handle: u64) { let _ = std.hot.try_box_take<View>(handle) }
+
+/// A number that differs if this browser's bedrock isn't the server's.
+@export("view_rock")
+pub fn view_rock(seed: u64) -> u32 { rock_sum(seed) }
+
+@overflow(wrap)
+pub fn rock_sum(seed: u64) -> u32 {
+    let sum: u32 = 0
+    for h in royale.hell.bedrock(seed) { sum = sum * 31 + h.to_u32() }
+    sum
+}
+
+@export("view_heard")
+pub fn view_heard(handle: u64, frame: [u8]) {
+    let .Some(v) = std.hot.try_box_take<View>(handle) else { return }
+    defer { std.hot.box_put<View>(handle, move v) }
+    v.heard(frame)
+}
+
+/// Steps the player's body and writes the packet that says so. Call it thirty times a second.
+@export("view_act")
+pub fn view_act(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(v) = std.hot.try_box_take<View>(handle) else { return 0 }
+    defer { std.hot.box_put<View>(handle, move v) }
+    if !v.ready { return 0 }
+    let b = std.bytes.Bytes.new()
+    v.act(mut b)
+    copy(b.view_of(), mut out)
+}
+
+/// One picture. `now`: seconds since the last, how far into the next step (0 to 1), width, height,
+/// quality, then the six numbers of the stick. `said` is in the order written at the end.
+@export("view_frame")
+pub fn view_frame(handle: u64, now: [f32], mut uni: [f32], mut land: [f32], mut souls: [f32], mut cubes: [f32], mut fx: [f32], mut cues: [f32], mut said: [f32]) {
+    let .Some(v) = std.hot.try_box_take<View>(handle) else { return }
+    defer { std.hot.box_put<View>(handle, move v) }
+    if !v.ready || now.len() < 11 || uni.len() < 96 || said.len() < 72 { if said.len() > 24 { said[24] = 0.0 }; return }
+    let dt = std.f32.clamp(now[0], 0.001, 0.1)
+    let part = std.f32.clamp(now[1], 0.0, 1.0)
+    v.quality = std.f32.clamp(now[4], 0.0, 1.0)
+    v.play(dt, now[5..11])
+    v.move_all(dt)
+    v.move_bits(dt)
+    v.dry()
+    v.aim(part, now[2], now[3], dt)
+    v.uniforms(now[2], now[3], mut uni)
+    let (seen, shade) = v.patches(mut land)
+    let lights: Vec<f32> = []
+    let loose: Vec<f32> = []
+    let counts = v.demons(part, mut souls, mut lights)
+    v.glow(mut lights, mut loose)
+    v.drift(mut loose)
+    let most = cubes.len() / CUBE_FLOATS
+    for b in v.bits {
+        if loose.len() / CUBE_FLOATS >= most { break }
+        if !v.cam.sees(b.x, b.y, b.z, 0.3) { continue }
+        cube(mut loose, b.x, b.y, b.z, b.size * std.f32.min(b.left * 4.0, 1.0), b.r, b.g, b.b, b.glow)
+    }
+    let n_cubes = std.num.min(loose.len(), cubes.len())
+    for k in 0..n_cubes { cubes[k] = loose[k] }
+    let n_fx = std.num.min(lights.len(), fx.len())
+    for k in 0..n_fx { fx[k] = lights[k] }
+    let n_cues = std.num.min(v.cues.len(), cues.len() / 4)
+    for k in 0..n_cues { put(mut cues, k, v.cues[k].sound, v.cues[k].gain, v.cues[k].pan, v.cues[k].rate) }
+    v.cues.clear()
+
+    let m = v.me
+    for k in 0..28u64 { said[40 + k] = counts[k].to_f32() }
+    said[4] = (n_cubes / CUBE_FLOATS).to_f32()
+    said[5] = seen.to_f32()
+    said[6] = shade.to_f32()
+    said[7] = (n_fx / FX_FLOATS).to_f32()
+    said[8] = std.f32.clamp(m.hp / m.most, 0.0, 1.0)
+    let next = if m.rank >= royale.hell.TITAN { royale.hell.GODHOOD } else { royale.hell.RANK_AT[m.rank.to_u64() + 1] }
+    let floor = royale.hell.RANK_AT[std.num.min(m.rank, 5).to_u64()]
+    said[9] = std.f32.clamp((m.power - floor) / (next - floor), 0.0, 1.0)
+    said[10] = m.cool_wave / 2.4
+    said[11] = m.cool_slam / 6.0
+    said[12] = m.cool_dash / 2.2
+    said[13] = m.rank.to_f32()
+    said[14] = m.relic.to_f32()
+    said[15] = m.life.to_f32()
+    said[16] = v.rite / royale.hell.RITE_SECS
+    said[17] = v.glory
+    said[18] = v.hurt
+    said[19] = m.back
+    said[20] = m.kills.to_f32()
+    said[21] = v.heat
+    said[22] = n_cues.to_f32()
+    said[23] = v.title_left
+    said[24] = 1.0
+    said[25] = m.power
+    said[26] = std.f32.clamp(1.0 - (m.body.z - v.tide) / 9.0, 0.0, 1.0)
+    said[27] = v.alive.to_f32()
+    said[28] = v.players.to_f32()
+    said[29] = if v.priest == v.id { 1.0 } else { 0.0 }
+}
+
+/// Embers that hang in the air wherever the camera is.
+fn View.drift(v: View, mut out: Vec<f32>) {
+    let n = (260.0 * v.quality).to_u64() + 30
+    for k in 0..n {
+        let a = royale.hell.hash01(11, k, 1)
+        let b = royale.hell.hash01(11, k, 2)
+        let c = royale.hell.hash01(11, k, 3)
+        let t = v.clock
+        let x = std.f32.rem_euclid(a * 60.0 + t * (0.6 + b) - v.cam.x, 60.0) - 30.0 + v.cam.x
+        let y = std.f32.rem_euclid(b * 60.0 + t * (0.5 - c) - v.cam.y, 60.0) - 30.0 + v.cam.y
+        let z = std.f32.rem_euclid(c * 26.0 + t * (0.8 + a * 1.4) - v.cam.z, 26.0) - 13.0 + v.cam.z
+        cube(mut out, x, y, z, 0.03 + 0.05 * c, 1.0, 0.25 + 0.2 * a, 0.05, 2.2 + 1.5 * std.f32.sin(t * 3.0 + a * 40.0))
+    }
+}
+
+/// Up to `ids.len()` tiles whose picture changed: their numbers, and 256 columns each as
+/// height, rock, kind and wetness.
+@export("view_tiles")
+pub fn view_tiles(handle: u64, mut ids: [u32], mut px: [u32]) -> u32 {
+    let .Some(v) = std.hot.try_box_take<View>(handle) else { return 0 }
+    defer { std.hot.box_put<View>(handle, move v) }
+    let n = std.num.min(std.num.min(ids.len(), px.len() / 256), v.queue.len())
+    for k in 0..n {
+        let t = v.queue[k].to_u64()
+        ids[k] = v.queue[k]
+        v.stale[t] = false
+        let first = t / 64 * 16 * 1024 + t % 64 * 16
+        for j in 0..256u64 {
+            let i = first + j / 16 * 1024 + j % 16
+            px[k * 256 + j] = v.ground.top[i].to_u32() | (v.ground.base[i].to_u32() << 8) | (v.ground.kind[i].to_u32() << 16) | (v.wet[i].to_u32() << 24)
+        }
+    }
+    let rest: Vec<u32> = []
+    for k in n..v.queue.len() { rest.push(v.queue[k]) }
+    v.queue = move rest
+    n.to_u32()
+}
+
+/// A square map, `side` pixels wide and turned with the camera, as 0xaabbggrr.
+@export("view_map")
+pub fn view_map(handle: u64, side: u32, mut px: [u32]) {
+    let .Some(v) = std.hot.try_box_take<View>(handle) else { return }
+    defer { std.hot.box_put<View>(handle, move v) }
+    let n = side.to_u64()
+    if !v.ready || px.len() < n * n { return }
+    let wide: f32 = 150.0
+    let (sin, cos) = std.f32.sin_cos(v.cam.yaw)
+    let half = side.to_f32() / 2.0
+    for y in 0..n {
+        for x in 0..n {
+            let u = (x.to_f32() + 0.5 - half) / half
+            let w = (half - y.to_f32() - 0.5) / half
+            if u * u + w * w > 1.0 { px[y * n + x] = 0; continue }
+            let wx = v.me.body.x + (cos * w + sin * u) * wide
+            let wy = v.me.body.y + (sin * w - cos * u) * wide
+            if wx < 0.0 || wy < 0.0 || wx > 511.0 || wy > 511.0 { px[y * n + x] = 0xd0000000; continue }
+            let i = royale.hell.column(wx, wy)
+            let h = v.ground.top[i].to_f32() * 0.5
+            let dead = (v.ground.top[i] - v.ground.base[i]).to_f32()
+            let k = std.f32.clamp(18.0 + h * 2.4, 0.0, 120.0)
+            let c = if h < v.tide { tint(118.0, 6.0, 10.0) } else if dead > 1.0 { tint(k + 38.0 + dead * 3.0, k * 0.72 + dead * 2.0, k * 0.55 + dead) } else { tint(k * 0.8, k * 0.66, k * 0.7) }
+            px[y * n + x] = c
+        }
+    }
+    for s in v.seen { if s.known && s.act != royale.hell.DEATH { v.dot_map(mut px, n, s.x, s.y, wide, if s.look & L_PLAYER != 0 { 0xfff0f0f0 } else if s.rank > v.me.rank + 1 { 0xff2030ff } else { 0xff5060a0 }, if s.rank >= 4 { 2 } else { 0 }) } }
+    if v.me.humble { for m in v.marks { if m.kind & 8 == 0 { v.dot_map(mut px, n, m.x, m.y, wide, 0xff40c0ff, 1) } } }
+    for l in v.board { if l.id != royale.hell.NOBODY && l.id != v.id && l.rank >= royale.hell.RANK_BEACON { v.dot_map(mut px, n, l.x, l.y, wide, 0xff3040ff, 2) } }
+    // The altar, and the player.
+    v.dot_map(mut px, n, 256.0, 256.0, wide, 0xff30a0ff, 2)
+    v.dot_map(mut px, n, v.me.body.x, v.me.body.y, wide, 0xffffffff, 1)
+}
+
+priv fn tint(r: f32, g: f32, b: f32) -> u32 {
+    0xe0000000 | std.f32.clamp(r, 0.0, 255.0).to_u32() | (std.f32.clamp(g, 0.0, 255.0).to_u32() << 8) | (std.f32.clamp(b, 0.0, 255.0).to_u32() << 16)
+}
+
+/// A spot on the map. Whatever lies outside it is held at the rim.
+priv fn View.dot_map(v: View, mut px: [u32], n: u64, x: f32, y: f32, wide: f32, colour: u32, size: i64) {
+    let (sin, cos) = std.f32.sin_cos(v.cam.yaw)
+    let dx = (x - v.me.body.x) / wide
+    let dy = (y - v.me.body.y) / wide
+    let u = dx * sin - dy * cos
+    let w = dx * cos + dy * sin
+    let r = std.f32.sqrt(u * u + w * w)
+    if r > 0.95 { if size < 2 { return }; u = u / r * 0.95; w = w / r * 0.95 }
+    let half = n.to_f32() / 2.0
+    let cx = (half + u * half).to_i64()
+    let cy = (half - w * half).to_i64()
+    for oy in -size..=size {
+        for ox in -size..=size {
+            let px_ = cx + ox
+            let py_ = cy + oy
+            if px_ < 0 || py_ < 0 || px_ >= n.to_i64() || py_ >= n.to_i64() || ox.abs() + oy.abs() > size { continue }
+            px[py_.to_u64() * n + px_.to_u64()] = colour
+        }
+    }
+}
+
+/// Words on screen: one line each, a name, a tab, and the text. Titles come and go by themselves.
+@export("view_words")
+pub fn view_words(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(v) = std.hot.try_box_take<View>(handle) else { return 0 }
+    defer { std.hot.box_put<View>(handle, move v) }
+    let s = ""
+    let m = v.me
+    let goal = if m.rank >= royale.hell.TITAN { 6666u64 } else { royale.hell.RANK_AT[m.rank.to_u64() + 1].to_u64() }
+    let next = if m.rank >= royale.hell.TITAN { "godhood" } else { royale.hell.rank_name(m.rank + 1) }
+    s.push("rank\t${royale.hell.rank_name(m.rank)}\n")
+    s.push("blood\t${m.power.to_u64()}\n")
+    s.push("next\t$next at $goal\n")
+    s.push("title\t${if v.title_left > 0.0 { v.title.clone() } else { "" }}\n")
+    s.push("sub\t${if v.title_left > 0.0 { v.sub.clone() } else { "" }}\n")
+    let (relic, _) = relic_words(m.relic)
+    s.push("relic\t$relic\n")
+    s.push("crowd\t${v.alive} souls, ${v.players} ${if v.players == 1 { "player" } else { "players" }}\n")
+    for n in v.notes { s.push("${if n.mine { "mine" } else { "note" }}\t${n.text}\n") }
+    for k in 0..5u64 {
+        let l = v.board[k]
+        if l.id == royale.hell.NOBODY { continue }
+        s.push("${if l.id == v.id { "lord-me" } else { "lord" }}\t${v.name(l.id)}\t${royale.hell.rank_name(l.rank)}\t${l.power.to_u64()}\n")
+    }
+    let b: [u8] = std.bytes.of_str(s).view_of()
+    copy(b, mut out)
+}
+
+/// Names over heads: x and y from 0 to 1, how near, health, and the text after a tab.
+@export("view_heads")
+pub fn view_heads(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(v) = std.hot.try_box_take<View>(handle) else { return 0 }
+    defer { std.hot.box_put<View>(handle, move v) }
+    let s = ""
+    let c = v.cam
+    let n: u64 = 0
+    for i in 0..v.seen.len() {
+        let o = v.seen[i]
+        if !o.known || o.act == royale.hell.DEATH || n >= 14 { continue }
+        let player = o.look & L_PLAYER != 0
+        let dx = o.x - c.x
+        let dy = o.y - c.y
+        let d = std.f32.sqrt(dx * dx + dy * dy)
+        if d > (if o.rank >= 4 { 240.0 } else if player { 70.0 } else if o.rank >= 2 { 26.0 } else { 0.0 }) { continue }
+        let p = [dx, dy, o.z + 2.35 * o.scale - c.z]
+        let ahead = dot(p, c.f)
+        if ahead < 1.0 { continue }
+        let x = dot(p, c.r) / ahead / c.tx * 0.5 + 0.5
+        let y = 0.5 - dot(p, c.u) / ahead / c.ty * 0.5
+        if x < 0.02 || x > 0.98 || y < 0.05 || y > 0.9 { continue }
+        n += 1
+        let whose: u32 = if player { 1 } else { 0 }
+        s.push("${(x * 10000.0).to_u64()} ${(y * 10000.0).to_u64()} ${(o.hp * 100.0).to_u64()} ${o.rank} $whose\t${v.name(i.to_u32())}\n")
+    }
+    let b: [u8] = std.bytes.of_str(s).view_of()
+    copy(b, mut out)
+}
+
+@export("view_hall")
+pub fn view_hall(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(v) = std.hot.try_box_take<View>(handle) else { return 0 }
+    defer { std.hot.box_put<View>(handle, move v) }
+    let b: [u8] = std.bytes.of_str(v.hall).view_of()
+    copy(b, mut out)
+}
+
+/// The first frame a player sends.
+@export("view_join")
+pub fn view_join(name: [u8], mut out: [u8]) -> u32 {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(royale.hell.P_JOIN)
+    b.push_str(royale.hell.tidy(std.bytes.to_str(name) ?? ""))
+    copy(b.view_of(), mut out)
+}
+
+@export("view_shader")
+pub fn view_shader(i: u32, mut out: [u8]) -> u32 {
+    let s = shader(i)
+    let b: [u8] = std.bytes.of_str(s).view_of()
+    copy(b, mut out)
+}
+
+/// Corners of the demon at cut `i`, 4 numbers each. Returns how many numbers.
+@export("view_model")
+pub fn view_model(i: u32, mut out: [f32]) -> u32 {
+    let m = demon(match i { 0 => 0.055, 1 => 0.12, 2 => 0.24, _ => 0.48 })
+    let n = std.num.min(m.len(), out.len())
+    for k in 0..n { out[k] = m[k] }
+    n.to_u32()
+}
+
+/// Copies what fits and returns its length.
+priv fn copy(from: [u8], mut to: [u8]) -> u32 {
+    let n = std.num.min(from.len(), to.len())
+    for k in 0..n { to[k] = from[k] }
+    n.to_u32()
+}

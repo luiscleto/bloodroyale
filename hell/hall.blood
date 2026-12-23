@@ -1,0 +1,50 @@
+/// The Hall: everybody who became a god on this arena, newest first.
+namespace royale.hell
+
+pub struct God { pub name: str, pub when: u64 = 0, pub secs: u64 = 0, pub kills: u32 = 0, pub souls: u64 = 0, pub blood: u64 = 0 }
+
+pub struct Hall { pub gods: Vec<God> = [] }
+
+/// `when` is in seconds since 1970.
+pub fn Hall.add(mut h: Hall, a: Ascent, when: u64) {
+    let gods: Vec<God> = [God { name: a.name.clone(), when, secs: a.secs, kills: a.kills, souls: a.souls, blood: a.blood.to_u64() }]
+    for g in h.gods { if gods.len() < 500 { gods.push(g.clone()) } }
+    h.gods = move gods
+}
+
+/// One line a god: five numbers and a name.
+pub fn Hall.encode(h: Hall) -> str {
+    let out = ""
+    for g in h.gods { out.push("${g.when} ${g.secs} ${g.kills} ${g.souls} ${g.blood} ${g.name}\n") }
+    out
+}
+
+/// Skips lines that make no sense.
+pub fn Hall.decode(text: str) -> Hall {
+    let h = Hall {}
+    let from: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) != 10 { continue }
+        let line: view str = text[from..i]
+        from = i + 1
+        if god_of(line) is .Some(g) { h.gods.push(g) }
+    }
+    h
+}
+
+priv fn god_of(line: str) -> Option<God> {
+    let n: [u64; 5] = [0; 5]
+    let at: u64 = 0
+    for k in 0..5u64 {
+        let digits: u64 = 0
+        while at < line.len() && line.byte(at) >= 48 && line.byte(at) <= 57 && digits < 15 {
+            n[k] = n[k] * 10 + (line.byte(at) - 48).to_u64()
+            at += 1
+            digits += 1
+        }
+        if digits == 0 || at >= line.len() || line.byte(at) != 32 { return .None }
+        at += 1
+    }
+    let name: view str = line[at..line.len()]
+    .Some(God { name: tidy(name), when: n[0], secs: n[1], kills: std.num.min(n[2], 4000000000).to_u32(), souls: n[3], blood: n[4] })
+}

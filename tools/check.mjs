@@ -1,0 +1,61 @@
+// Checks the page's own WebAssembly, without a page.
+import { readFileSync } from 'node:fs'
+
+const wake = async name => {
+  const { instance: { exports: x } } = await WebAssembly.instantiate(readFileSync(new URL(`../docs/${name}.wasm`, import.meta.url)), {})
+  x.__wasm_call_ctors?.()
+  const room = n => Number(x.blood_alloc(n, 16)) >>> 0
+  const lend = (bytes, f) => { const at = room(bytes.length || 1); new Uint8Array(x.memory.buffer, at, bytes.length).set(bytes); try { return f(at, bytes.length) } finally { x.blood_free(at, bytes.length || 1) } }
+  const take = (n, f) => { const at = room(n), k = f(at, n), out = new Uint8Array(x.memory.buffer, at, k).slice(); x.blood_free(at, n); return out }
+  return { x, room, lend, take }
+}
+const must = (what, ok) => { console.log(`${ok ? 'ok' : 'FAILED'}: ${what}`); if (!ok) process.exitCode = 1 }
+const view = await wake('view'), solo = await wake('solo')
+
+// The numbers a native build gets are in view/view_tests.blood.
+const want = [...readFileSync(new URL('../view/view_tests.blood', import.meta.url), 'utf8').matchAll(/rock_sum\((\d+)\) == (\d+)/g)]
+must('bedrock is the same here as on a server', want.length > 0 && want.every(([, seed, sum]) => view.x.view_rock(BigInt(seed)) >>> 0 === +sum))
+
+// One player, from the first word to the Hall and the next world.
+const say = new TextEncoder(), hear = new TextDecoder()
+const arena = solo.lend(new Uint8Array(), (at, n) => solo.x.solo_open(5n, 60, at, n)), eyes = view.x.view_open(1n)
+const step = when => {
+  const n = solo.x.solo_step(arena, BigInt(when))
+  if (n) view.lend(solo.take(n, (at, k) => solo.x.solo_said(arena, at, k)), (at, k) => view.x.view_heard(eyes, at, k))
+}
+const hall = () => hear.decode(solo.take(65536, (at, n) => solo.x.solo_hall(arena, at, n)))
+step(0); step(0)
+const joined = view.lend(say.encode('Luis'), (at, n) => view.take(64, (to, k) => view.x.view_join(at, n, to, k)))
+solo.lend(joined, (at, n) => solo.x.solo_hear(arena, at, n))
+const F = n => ({ at: view.room(n * 4), n, get now() { return new Float32Array(view.x.memory.buffer, this.at, n) } })
+const R = { now: F(11), uni: F(96), land: F(12000), souls: F(40000), cubes: F(128000), fx: F(36000), cues: F(96), said: F(72) }
+// The biggest demon in front of the camera is the player.
+const self = u => {
+  const s = R.souls.now, n = R.said.now.slice(40, 68).reduce((a, c) => a + c, 0)
+  let best = [u[16], u[17]], size = 0
+  for (let i = 0; i < n * 16; i += 16) if (s[i + 4] > size && Math.hypot(s[i] - u[16], s[i + 1] - u[17]) < 45) { size = s[i + 4]; best = [s[i], s[i + 1]] }
+  return best
+}
+let god = '', seconds = 0, before = 1e9, round = 0, side = 1, titles = new Set()
+for (let t = 0; t < 30 * 400 && !god; t++) {
+  step(1700000000)
+  // Walks to the altar, which is straight ahead once the camera looks at it.
+  const u = R.uni.now, [x, y] = self(u), dx = 256 - x, dy = 256 - y, far = Math.hypot(dx, dy), goal = Math.atan2(dy, dx) + (round-- > 0 ? 1.4 * side : 0), yaw = Math.atan2(u[29], u[28])
+  const off = Math.atan2(Math.sin(goal - yaw), Math.cos(goal - yaw))
+  // Round whatever is in the way.
+  if (round > 0) before = far
+  else if (round % 45 === 0) { if (far > 20 && before - far < 2) { round = 40 + (t * 7) % 90; side = (t >> 3) % 2 ? 1 : -1 }; before = far }
+  R.now.now.set([1 / 30, 1, 100, 60, .2, 0, far > 12 ? 1 : 0, -off * .3, 0, 1 | (t % 40 < 2 ? 32 : 0), 0])
+  if (R.said.now[15] === 2 && t > 60) solo.x.solo_bless(arena, 9000)
+  view.x.view_frame(eyes, R.now.at, 11, R.uni.at, 96, R.land.at, R.land.n, R.souls.at, R.souls.n, R.cubes.at, R.cubes.n, R.fx.at, R.fx.n, R.cues.at, R.cues.n, R.said.at, 72)
+  const words = hear.decode(view.take(65536, (at, n) => view.x.view_words(eyes, at, n)))
+  titles.add(words.match(/^title\t(.*)$/m)[1])
+  const packet = view.take(64, (at, n) => view.x.view_act(eyes, at, n))
+  if (packet.length) solo.lend(packet, (at, n) => solo.x.solo_hear(arena, at, n))
+  god = hall(); seconds = t / 30
+}
+must(`a player with enough blood holds the altar and ascends (after ${seconds.toFixed(0)} s: ${god.trim()})`, / Luis$/.test(god.trim()))
+must('and was told what to do on the way', titles.has('the altar calls') && titles.has('hold the altar'))
+for (let t = 0; t < 30 * 20; t++) step(1700000000)
+const words = hear.decode(view.take(65536, (at, n) => view.x.view_words(eyes, at, n)))
+must('then the world begins again, with the god in its Hall', words.includes('the world begins again') && hear.decode(view.take(65536, (at, n) => view.x.view_hall(eyes, at, n))).includes('Luis') && /^rank\tBeast$/m.test(words))

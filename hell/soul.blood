@@ -1,0 +1,262 @@
+/// What a demon is, and what blood makes of it.
+namespace royale.hell
+
+/// Blood needed before the altar listens, and how long it must then be held.
+pub const GODHOOD: f32 = 6666.0
+pub const RITE_SECS: f32 = 66.0
+
+@derive(Copy, Eq, Show)
+pub enum Life {
+    /// Waiting to claw its way back.
+    Gone
+    /// Climbing out of the ground.
+    Rising
+    Alive
+    /// Drying out and falling apart.
+    Dying
+}
+
+/// What a demon is doing. The numbers travel over the wire.
+pub const IDLE: u8 = 0
+pub const SWING: u8 = 1
+pub const WAVE: u8 = 2
+pub const LEAP: u8 = 3
+pub const SLAM: u8 = 4
+pub const DASH: u8 = 5
+pub const STUN: u8 = 6
+pub const THROW: u8 = 7
+pub const DEATH: u8 = 8
+pub const BIRTH: u8 = 9
+/// Shedding a skin to become the next rank.
+pub const MOULT: u8 = 10
+
+/// Buttons a player or a mind can hold.
+pub const B_SWING: u8 = 1
+pub const B_WAVE: u8 = 2
+pub const B_SLAM: u8 = 4
+pub const B_DASH: u8 = 8
+pub const B_RELIC: u8 = 16
+pub const B_JUMP: u8 = 32
+
+/// Relics. Only the weak can touch them.
+pub const NOTHING: u8 = 0
+pub const NAIL: u8 = 1
+pub const MAW: u8 = 2
+pub const SKULL: u8 = 3
+pub const HORN: u8 = 4
+
+/// Where a body is and how it moves. `z` is the soles of its feet.
+@derive(Copy)
+pub struct Body {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub z: f32 = 0.0
+    pub vx: f32 = 0.0
+    pub vy: f32 = 0.0
+    pub vz: f32 = 0.0
+    pub yaw: f32 = 0.0
+    pub air: bool = false
+}
+
+/// What somebody wants their body to do. `(mx, my)` is at most 1 long.
+@derive(Copy)
+pub struct Want {
+    pub mx: f32 = 0.0
+    pub my: f32 = 0.0
+    pub yaw: f32 = 0.0
+    /// How far away a throw should land.
+    pub far: f32 = 12.0
+    pub buttons: u8 = 0
+}
+
+/// How much bigger than a fresh demon. Blood grows a body bit by bit, and every rank by a jolt.
+pub fn scale_of(power: f32, rank: u8) -> f32 {
+    std.f32.min(std.f32.pow(1.0 + power / 6.0, 0.24) * (1.0 + 0.1 * rank.to_f32()), 9.0)
+}
+
+pub fn health_of(scale: f32) -> f32 { 130.0 * std.f32.pow(scale, 1.7) }
+pub fn bite_of(scale: f32) -> f32 { 34.0 * std.f32.pow(scale, 1.1) }
+/// The axe grows faster than the arm.
+pub fn reach_of(scale: f32) -> f32 { 1.35 + 1.0 * scale }
+pub fn girth_of(scale: f32) -> f32 { 0.42 * scale }
+/// The great are hardly faster, so a mob can catch them.
+pub fn speed_of(scale: f32) -> f32 { 7.2 * std.f32.pow(scale, 0.1) }
+/// The highest step it can walk up. Cliffs stop everybody.
+pub fn climb_of(scale: f32) -> f32 { std.f32.min(0.85 + 0.45 * scale, 3.4) }
+/// Seconds an axe swing takes. The hit lands 0.4 of the way in.
+pub fn swing_of(scale: f32) -> f32 { 0.46 * std.f32.pow(scale, 0.38) }
+
+/// Ranks. A demon that crosses into one moults, and keeps it until it dies.
+pub const BEAST: u8 = 0
+pub const MONSTER: u8 = 1
+pub const DEVIL: u8 = 2
+pub const TYRANT: u8 = 3
+pub const HORROR: u8 = 4
+pub const TITAN: u8 = 5
+pub const GOD: u8 = 6
+
+/// Blood needed for each rank. Only the rite makes a god.
+pub const RANK_AT: [f32; 7] = [0.0, 6.0, 25.0, 80.0, 250.0, 900.0, 1000000.0]
+
+pub fn rank_of(power: f32) -> u8 {
+    let r: u8 = 0
+    for k in 1..6u64 { if power >= RANK_AT[k] { r = k.to_u8() } }
+    r
+}
+
+pub fn rank_name(rank: u8) -> str {
+    match rank { 0 => "Beast", 1 => "Monster", 2 => "Devil", 3 => "Tyrant", 4 => "Horror", 5 => "Titan", _ => "God" }
+}
+
+/// The first ranks that can fire a blood wave, slam the ground, burn whoever is near, and be seen
+/// from everywhere.
+pub const RANK_WAVE: u8 = DEVIL
+pub const RANK_SLAM: u8 = TYRANT
+pub const RANK_AURA: u8 = HORROR
+pub const RANK_BEACON: u8 = HORROR
+
+/// The part of a dead demon's blood that nobody gets: a quarter, and most of it for a titan's.
+pub fn tithe_of(power: f32) -> f32 { 0.22 + 0.58 * power / (power + 220.0) }
+
+/// Blood a demon burns every second just by being this big.
+pub fn hunger_of(power: f32) -> f32 { 0.0007 * power * power / (power + 500.0) }
+
+/// How fast a jump leaves the ground.
+pub fn leap_of(scale: f32) -> f32 { 8.6 + 0.5 * scale }
+
+/// Moves a body for `dt` seconds. Players' browsers run this too, to move without waiting for the
+/// arena, so it may only use what a browser knows.
+pub fn step_body(mut b: Body, w: Want, top: [u8], scale: f32, haste: f32, act: u8, dt: f32) {
+    let speed = speed_of(scale) * haste
+    let slow: f32 = if act == STUN || act == DEATH || act == BIRTH || act == MOULT { 0.0 } else if act == SWING { 0.62 } else if act == WAVE || act == THROW { 0.3 } else { 1.0 }
+    // In the air, and in a dash, a body mostly keeps going.
+    let grip: f32 = if act == DASH { 1.5 } else if b.air { 2.2 } else { 13.0 / std.f32.sqrt(scale) + 2.0 }
+    let keep = std.f32.exp(-grip * dt)
+    b.vx = w.mx * speed * slow + (b.vx - w.mx * speed * slow) * keep
+    b.vy = w.my * speed * slow + (b.vy - w.my * speed * slow) * keep
+    if slow > 0.0 { b.yaw += turn(b.yaw, w.yaw) * (1.0 - std.f32.exp(-16.0 / std.f32.sqrt(scale) * dt)) }
+
+    // Steps up to knee height are walked over. Anything steeper is a wall, tried one axis at a time.
+    let climb = climb_of(scale)
+    let r = std.f32.min(girth_of(scale), 1.6)
+    let nx = b.x + b.vx * dt
+    if step_height(top, nx + (if b.vx > 0.0 { r } else { -r }), b.y) <= b.z + climb { b.x = nx } else { b.vx = 0.0 }
+    let ny = b.y + b.vy * dt
+    if step_height(top, b.x, ny + (if b.vy > 0.0 { r } else { -r })) <= b.z + climb { b.y = ny } else { b.vy = 0.0 }
+    b.x = std.f32.clamp(b.x, 4.0, WORLD - 4.0)
+    b.y = std.f32.clamp(b.y, 4.0, WORLD - 4.0)
+
+    let floor = height(top, b.x, b.y)
+    b.vz -= 26.0 * dt
+    b.z += b.vz * dt
+    if b.z <= floor {
+        // Rises smoothly onto a step instead of jumping up it.
+        b.z = if b.air { floor } else { std.f32.min(floor, b.z + (floor - b.z) * (1.0 - std.f32.exp(-22.0 * dt)) + 0.02) }
+        if floor - b.z > climb { b.z = floor - climb }
+        b.vz = 0.0
+        b.air = false
+    } else if !b.air && b.z - floor < 0.75 && b.vz <= 0.0 {
+        // Stays on the ground when walking downhill.
+        b.z = std.f32.max(floor, b.z - 9.0 * dt)
+        b.vz = 0.0
+    } else {
+        b.air = true
+    }
+}
+
+/// Up to six demons that hurt this one lately, and how much. Its blood is split between them.
+@derive(Copy)
+pub struct Grudge { pub who: u32 = 0, pub dealt: f32 = 0.0 }
+
+/// The mind of a demon no player is in.
+@derive(Copy)
+pub struct Mind {
+    pub target: u32 = NOBODY
+    pub next: f32 = 0.0
+    /// Where it is going when there is nobody to kill.
+    pub gx: f32 = 256.0
+    pub gy: f32 = 256.0
+    /// 0 is a coward, 1 attacks anything.
+    pub nerve: f32 = 0.5
+    /// Whether it prefers titans, and which way it circles.
+    pub hunter: bool = false
+    pub side: f32 = 1.0
+    pub fleeing: bool = false
+}
+
+pub const NOBODY: u32 = 0xffff_ffff
+
+@derive(Copy)
+pub struct Soul {
+    pub life: Life = .Gone
+    pub body: Body = Body {}
+    pub want: Want = Want {}
+    pub player: bool = false
+    /// Buttons a player holds now, and the last packet heard.
+    pub held: u8 = 0
+    pub seq: u16 = 0
+    pub power: f32 = 0.0
+    /// Never falls while it lives.
+    pub rank: u8 = BEAST
+    pub scale: f32 = 1.0
+    pub hp: f32 = 130.0
+    pub act: u8 = IDLE
+    pub act_t: f32 = 0.0
+    /// Whether this act's blow has landed.
+    pub struck: bool = false
+    /// Seconds until each thing can be done again.
+    pub cool_wave: f32 = 0.0
+    pub cool_slam: f32 = 0.0
+    pub cool_dash: f32 = 0.0
+    pub guard: f32 = 0.0
+    pub frenzy: f32 = 0.0
+    /// Seconds before a nail will find it again.
+    pub scar: f32 = 0.0
+    pub quiet: f32 = 0.0
+    pub back: f32 = 0.0
+    pub relic: u8 = NOTHING
+    pub last_wave: u32 = 0
+    pub grudges: [Grudge; 6] = [Grudge {}; 6]
+    pub mind: Mind = Mind {}
+    /// This life's story.
+    pub kills: u32 = 0
+    pub born: f32 = 0.0
+    pub best: f32 = 0.0
+    pub killer: u32 = NOBODY
+    /// Seconds of the rite this demon has held out for.
+    pub rite: f32 = 0.0
+    /// Rises when the body is put somewhere else, so that nobody sees it fly there.
+    pub lives: u8 = 0
+}
+
+pub fn Soul.max_hp(s: Soul) -> f32 { health_of(s.scale) }
+pub fn Soul.up(s: Soul) -> bool { s.life == Life.Alive }
+pub fn Soul.haste(s: Soul) -> f32 { if s.frenzy > 0.0 { 1.3 } else { 1.0 } }
+
+fn Soul.begin(mut s: Soul, act: u8) {
+    s.act = act
+    s.act_t = 0.0
+    s.struck = false
+}
+
+fn Soul.remember(mut s: Soul, by: u32, amount: f32) {
+    let slot: u64 = 0
+    let least = s.grudges[0].dealt
+    for k in 0..6u64 {
+        if s.grudges[k].dealt > 0.0 && s.grudges[k].who == by { s.grudges[k].dealt += amount; return }
+        if s.grudges[k].dealt < least { least = s.grudges[k].dealt; slot = k }
+    }
+    if amount > least { s.grudges[slot] = Grudge { who: by, dealt: amount } }
+}
+
+/// The name of a demon no player is in: always the same for the same number.
+@overflow(wrap)
+pub fn demon_name(seed: u64, id: u32) -> str {
+    let a = ["Kha", "Vor", "Skar", "Mal", "Gor", "Ash", "Dre", "Zul", "Bru", "Nox", "Ur", "Vex", "Gri", "Tha", "Om", "Kro"]
+    let b = ["gash", "rak", "thul", "ven", "mor", "zeth", "gul", "dak", "rend", "vash", "goth", "nir", "bane", "rux", "krail", "moth"]
+    let c = ["the Unfed", "Ribsplitter", "of the Pit", "Gutwet", "Marrowdrunk", "the Flayed", "Skullthief", "Rustjaw", "the Dripping", "Hookhand", "Nine-Teeth", "the Late", "Kneetaker", "Wetfoot", "the Loud", "Bonepicker"]
+    let r = std.rand.splitmix_word(seed, id.to_u64())
+    let first: view str = a[r & 15]
+    let second: view str = b[(r >> 8) & 15]
+    if (r >> 24) & 3 == 0 { "$first$second ${c[(r >> 16) & 15]}" } else { "$first$second" }
+}

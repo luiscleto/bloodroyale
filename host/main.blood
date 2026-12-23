@@ -1,0 +1,984 @@
+/// Blood Royale native server: HTTP/1.1, WebSockets, 30 Hz world loop, and the Hall.
+namespace royale.host
+
+const LISTEN_TOK: u64 = 0xffff_fffdu64
+const SIG_TOK: u64 = 0xffff_fffeu64
+const TICK_HZ: u64 = 30
+const NS_PER_SEC: u64 = 1_000_000_000
+const MAX_BEHIND_NS: u64 = 5 * NS_PER_SEC / TICK_HZ
+const HOUSEKEEP_NS: u64 = 250_000_000
+const STATS_PERIOD_NS: u64 = 60 * NS_PER_SEC
+
+pub struct Config {
+    /// Browsers refuse 6666.
+    pub port: u16 = 8666
+    pub souls: u64 = 3000
+    pub max_players: u64 = 200
+    pub docs_dir: str = "docs"
+    pub hall_path: str = "hall.txt"
+    pub open: bool = false
+    /// The most to send, in megabits a second. 0 for no limit.
+    pub upload: u64 = 0
+    pub name: str = "Blood Royale"
+}
+
+@derive(Copy, Eq)
+priv enum Phase {
+    Free
+    Http
+    Hello
+    Joined
+}
+
+priv struct Conn {
+    phase: Phase = Phase.Free
+    peer_bits: u32 = 0
+    addr: str = ""
+    addr_counted: bool = false
+    rx: std.bytes.Bytes
+    tx: std.bytes.Bytes
+    tx_off: u64 = 0
+    want_write: bool = false
+    closing: bool = false
+    opened_ns: u64 = 0
+    last_rx_ns: u64 = 0
+    ping_sent_ns: u64 = 0
+    unsent_since_ns: u64 = 0
+    rate: FrameRate = FrameRate {}
+    frag_op: u8 = 0
+    frag: std.bytes.Bytes
+    viewer: Option<royale.hell.Viewer> = .None
+}
+
+priv struct TellJob {
+    slot: u64
+    viewer: royale.hell.Viewer
+    frame: std.bytes.Bytes
+}
+
+@derive(Copy)
+priv struct Stats {
+    since_ns: u64 = 0
+    ticks: u64 = 0
+    tick_sum_ns: u64 = 0
+    tick_max_ns: u64 = 0
+    bytes_tx: u64 = 0
+    /// Since the server began.
+    all_tx: u64 = 0
+}
+
+priv fn println(s: str) needs { std.sys.Stdio } {
+    let b = std.bytes.of_str("$s\n")
+    match (try std.sys.Stdio.write_out(b.view_of())) {
+        .Ok(_) => ()
+        .Err(_) => ()
+    }
+}
+
+priv fn eprintln(s: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(s)
+}
+
+priv fn parse_u64_opt(val: str) -> Option<u64> {
+    try std.num.parse_u64(val)
+}
+
+pub fn parse_config() -> Config needs { std.sys.Env } {
+    let cfg = Config {}
+    let i: u64 = 0
+    while i < 256u64 {
+        let .Some(arg) = std.sys.Env.arg(i) else { break }
+        if arg == "--open" {
+            cfg.open = true
+            i += 1u64
+            continue
+        }
+        let (key, val, step) = split_flag(arg, i)
+        if key == "--port" {
+            if parse_u64_opt(val) is .Some(v) && v <= 65535u64 { cfg.port = v.to_u16() }
+        } else if key == "--souls" {
+            if parse_u64_opt(val) is .Some(v) { cfg.souls = std.num.clamp(v, 2u64, 20000u64) }
+        } else if key == "--players" {
+            if parse_u64_opt(val) is .Some(v) { cfg.max_players = std.num.clamp(v, 1u64, 20000u64) }
+        } else if key == "--upload" {
+            if parse_u64_opt(val) is .Some(v) { cfg.upload = std.num.min(v, 100000u64) }
+        } else if key == "--docs" {
+            if val.len() > 0u64 { cfg.docs_dir = move val }
+        } else if key == "--hall" {
+            if val.len() > 0u64 { cfg.hall_path = move val }
+        } else if key == "--name" {
+            if val.len() > 0u64 { cfg.name = move val }
+        }
+        i += step
+    }
+    if cfg.max_players > cfg.souls { cfg.max_players = cfg.souls }
+    cfg
+}
+
+priv fn split_flag(arg: str, idx: u64) -> (str, str, u64) needs { std.sys.Env } {
+    if (try arg.find("=")) is .Ok(eq) {
+        let k: view str = arg[0..eq]
+        let v: view str = arg[eq + 1..arg.len()]
+        return ("$k", "$v", 1u64)
+    }
+    if arg.starts_with("--") {
+        if std.sys.Env.arg(idx + 1u64) is .Some(v) {
+            return (arg.clone(), v, 2u64)
+        }
+    }
+    (arg.clone(), "", 1u64)
+}
+
+priv fn random_seed() -> u64 needs { std.sys.Random, std.sys.Clock } {
+    let raw: u64 = match (try std.sys.Random.bytes(8)) {
+        .Ok(bs) if bs.len() == 8u64 => {
+            let acc: u64 = 0
+            for i in 0..8u64 { acc = (acc << 8) | bs[i].to_u64() }
+            acc
+        }
+        _ => std.sys.Clock.now() ^ std.sys.Clock.wall().ns.to_u64()
+    }
+    let mixed = std.rand.splitmix_mix(raw)
+    if mixed == 0u64 { 666u64 } else { mixed }
+}
+
+priv fn load_hall(path: str) -> royale.hell.Hall needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        royale.hell.Hall.decode(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { kind: std.sys.IoKind.NotFound, .. } => royale.hell.Hall {}
+        std.sys.IoError { .. } | std.Malformed { .. } => {
+            eprintln("warning: could not read hall '$path', starting empty")
+            royale.hell.Hall {}
+        }
+    }
+}
+
+priv fn save_hall(path: str, hall: royale.hell.Hall) needs { std.sys.Fs, std.sys.Stdio } {
+    let encoded = hall.encode()
+    if (try std.sys.Fs.write_atomic(path, std.bytes.of_str(encoded).view_of())) is .Err(_) {
+        eprintln("warning: could not write hall '$path', continuing")
+    }
+}
+
+priv fn is_would_block(err: std.sys.IoError) -> bool {
+    match err.kind {
+        std.sys.IoKind.WouldBlock => true
+        std.sys.IoKind.Other { code } => code == std.os.EAGAIN || code == std.os.EINTR
+        _ => false
+    }
+}
+
+priv fn is_transient_accept(err: std.sys.IoError) -> bool {
+    match err.kind {
+        std.sys.IoKind.Invalid => true
+        std.sys.IoKind.Other { code } =>
+            code == std.os.ECONNABORTED || code == std.os.EPROTO ||
+            code == std.os.ECONNRESET || code == std.os.EINVAL
+        _ => false
+    }
+}
+
+priv fn send_slice_nb(fd: std.os.Fd, data: [u8]) -> i64 needs { std.sys.Net } {
+    if data.len() == 0u64 { return 0i64 }
+    let empty: [u8; 0] = []
+    match (try std.sys.Net.send_vectored2(fd, data, empty)) {
+        .Ok(n) => n.to_i64()
+        .Err(err) => if is_would_block(err) { -1i64 } else { -2i64 }
+    }
+}
+
+priv fn recv_nb(fd: std.os.Fd, mut buf: std.bytes.Bytes, max_bytes: u64) -> i64 needs { std.sys.Net } {
+    match (try std.sys.Net.recv_upto(fd, mut buf, max_bytes)) {
+        .Ok(n) => n.to_i64()
+        .Err(err) => if is_would_block(err) { -1i64 } else { -2i64 }
+    }
+}
+
+priv fn poll_modify_slot(
+    mut poller: std.sys.Poller,
+    fds: Vec<Option<std.os.Fd>>,
+    slot: u64,
+    want_write: bool,
+) -> bool needs { std.sys.Poll } {
+    let interest: std.sys.Interest = if want_write {
+        std.sys.Interest.of(.Readable).with(.Writable)
+    } else {
+        std.sys.Interest.of(.Readable)
+    }
+    if fds[slot] is .Some(ref_fd) {
+        (try std.sys.Poll.modify_fd(mut poller, ref_fd.borrow(), std.sys.Token { raw: slot }, interest)) is .Ok(_)
+    } else {
+        false
+    }
+}
+
+priv fn unsent_len(c: Conn) -> u64 {
+    if c.tx.len() > c.tx_off { c.tx.len() - c.tx_off } else { 0u64 }
+}
+
+priv fn flush_conn(
+    slot: u64,
+    now: u64,
+    mut fds: Vec<Option<std.os.Fd>>,
+    mut conns: Vec<Conn>,
+    mut poller: std.sys.Poller,
+    mut stats: Stats,
+) -> bool needs { std.sys.Net, std.sys.Poll } {
+    while conns[slot].tx_off < conns[slot].tx.len() {
+        let v = conns[slot].tx.view_of()
+        let off = conns[slot].tx_off
+        let sent = if fds[slot] is .Some(ref_fd) { send_slice_nb(ref_fd, v[off..v.len()]) } else { -2i64 }
+        if sent < -1i64 { return false }
+        if sent <= 0i64 { break }
+        let n = sent.to_u64()
+        conns[slot].tx_off += n
+        stats.bytes_tx += n
+        stats.all_tx += n
+    }
+    if conns[slot].tx_off >= conns[slot].tx.len() {
+        if conns[slot].tx.len() > 0u64 {
+            conns[slot].tx = std.bytes.Bytes.new()
+            conns[slot].tx_off = 0u64
+        }
+        conns[slot].unsent_since_ns = 0u64
+        if conns[slot].want_write {
+            if !poll_modify_slot(mut poller, fds, slot, false) { return false }
+            conns[slot].want_write = false
+        }
+    } else {
+        if conns[slot].unsent_since_ns == 0u64 { conns[slot].unsent_since_ns = now }
+        if !conns[slot].want_write {
+            if !poll_modify_slot(mut poller, fds, slot, true) { return false }
+            conns[slot].want_write = true
+        }
+    }
+    true
+}
+
+priv fn close_conn(
+    slot: u64,
+    mut fds: Vec<Option<std.os.Fd>>,
+    mut conns: Vec<Conn>,
+    mut free: Vec<u32>,
+    mut poller: std.sys.Poller,
+    mut world: royale.hell.World,
+    mut limits: Limits,
+    mut joined: u64,
+) needs { std.sys.Net, std.sys.Poll } {
+    if conns[slot].phase is Phase.Free { return }
+    let prev_v = std.mem.replace(mut conns[slot].viewer, .None)
+    if move prev_v is .Some(v) {
+        world.leave(v.id)
+        limits.release_seat(conns[slot].addr)
+        if joined > 0u64 { joined -= 1u64 }
+    }
+    if conns[slot].addr_counted {
+        limits.release_addr(conns[slot].addr)
+        conns[slot].addr_counted = false
+    }
+    limits.close_socket()
+    let prev_fd = std.mem.replace<Option<std.os.Fd>>(mut fds[slot], .None)
+    if move prev_fd is .Some(cfd) {
+        match (try std.sys.Poll.deregister_fd(mut poller, cfd.borrow())) {
+            .Ok(_) => ()
+            .Err(_) => ()
+        }
+        std.sys.Net.close_quiet(move cfd)
+    }
+    if conns[slot].rx.cap() > 0u64 { conns[slot].rx = std.bytes.Bytes.new() }
+    if conns[slot].tx.cap() > 0u64 { conns[slot].tx = std.bytes.Bytes.new() }
+    if conns[slot].frag.cap() > 0u64 { conns[slot].frag = std.bytes.Bytes.new() }
+    conns[slot].addr = ""
+    conns[slot].tx_off = 0u64
+    conns[slot].want_write = false
+    conns[slot].closing = false
+    conns[slot].opened_ns = 0u64
+    conns[slot].last_rx_ns = 0u64
+    conns[slot].ping_sent_ns = 0u64
+    conns[slot].unsent_since_ns = 0u64
+    conns[slot].rate = FrameRate {}
+    conns[slot].frag_op = 0u8
+    conns[slot].phase = Phase.Free
+    if slot <= std.u32.MAX_U64 { free.push(slot.to_u32()) }
+}
+
+priv fn read_static_file(docs_dir: str, docs_root: str, raw_target: str) -> Option<(str, std.bytes.Bytes)>
+    needs { std.sys.Fs }
+{
+    let .Some(path) = safe_doc_path(docs_dir, raw_target) else { return .None }
+    if docs_root.len() > 0u64 {
+        let .Ok(resolved) = (try std.sys.Fs.resolve(path)) else { return .None }
+        let prefix = if docs_root == "/" { "/" } else { "$docs_root/" }
+        if !resolved.starts_with(prefix) { return .None }
+    }
+    match (try std.sys.Fs.read_regular_bounded_nofollow(path, MAX_STATIC_BYTES)) {
+        .Ok(bytes) => .Some((content_type_of(path), move bytes))
+        .Err(_) => .None
+    }
+}
+
+priv fn handle_http(
+    slot: u64,
+    now: u64,
+    cfg: Config,
+    docs_root: str,
+    souls_count: u64,
+    joined: u64,
+    mut conns: Vec<Conn>,
+    mut limits: Limits,
+) needs { std.sys.Fs } {
+    let rx_view = conns[slot].rx.view_of()
+    let .Some(hend) = find_head_end(rx_view) else {
+        if rx_view.len() > MAX_HEAD_BYTES {
+            push_http_empty(mut conns[slot].tx, "431 Request Header Fields Too Large", "")
+            conns[slot].closing = true
+        }
+        return
+    }
+    if hend > MAX_HEAD_BYTES {
+        push_http_empty(mut conns[slot].tx, "431 Request Header Fields Too Large", "")
+        conns[slot].closing = true
+        return
+    }
+    let head_txt = std.bytes.to_str(rx_view[0..hend - 4u64]) ?? ""
+    conns[slot].rx.consume(hend)
+    if conns[slot].rx.len() == 0u64 && conns[slot].rx.cap() > 1024u64 {
+        conns[slot].rx = std.bytes.Bytes.new()
+    }
+    let .Some(req) = parse_http_request(head_txt) else {
+        push_http_empty(mut conns[slot].tx, "400 Bad Request", "")
+        conns[slot].closing = true
+        return
+    }
+
+    if !conns[slot].addr_counted {
+        let resolved = resolve_client_addr(conns[slot].peer_bits, req)
+        if !limits.try_add_addr(resolved) {
+            push_http_empty(mut conns[slot].tx, "429 Too Many Requests", "")
+            conns[slot].closing = true
+            return
+        }
+        conns[slot].addr = move resolved
+        conns[slot].addr_counted = true
+    }
+
+    if req.method is HttpMethod.Other {
+        push_http_empty(mut conns[slot].tx, "405 Method Not Allowed", "Allow: GET, HEAD\r\n")
+        conns[slot].closing = true
+        return
+    }
+
+    let path = target_path(req.target)
+    if path == "/arena" {
+        if req.method is HttpMethod.Head {
+            push_http_empty(mut conns[slot].tx, "405 Method Not Allowed", "Allow: GET\r\n")
+            conns[slot].closing = true
+            return
+        }
+        let .Some(key) = ws_upgrade_key(req) else {
+            push_http_empty(mut conns[slot].tx, "400 Bad Request", "")
+            conns[slot].closing = true
+            return
+        }
+        push_ws_upgrade(mut conns[slot].tx, key)
+        if joined >= cfg.max_players {
+            ws_encode_close(mut conns[slot].tx, WS_CLOSE_TRY_AGAIN, "The arena is full.")
+            conns[slot].closing = true
+            return
+        }
+        conns[slot].phase = Phase.Hello
+        conns[slot].opened_ns = now
+        conns[slot].last_rx_ns = now
+        conns[slot].ping_sent_ns = 0u64
+        return
+    }
+
+    let head_only = req.method is HttpMethod.Head
+    if path == "/arena.json" {
+        let body = arena_json(cfg.name, souls_count, joined, cfg.max_players)
+        let bytes = std.bytes.of_str(body)
+        push_http_response(
+            mut conns[slot].tx,
+            "200 OK",
+            "application/json; charset=utf-8",
+            "Access-Control-Allow-Origin: *\r\n",
+            bytes.view_of(),
+            head_only,
+        )
+        conns[slot].closing = true
+        return
+    }
+
+    if read_static_file(cfg.docs_dir, docs_root, req.target) is .Some((ctype, bytes)) {
+        push_http_response(mut conns[slot].tx, "200 OK", ctype, "", bytes.view_of(), head_only)
+    } else {
+        push_http_empty(mut conns[slot].tx, "404 Not Found", "")
+    }
+    conns[slot].closing = true
+}
+
+/// Processes queued WebSocket frames for `slot`. Returns `false` if the connection must drop.
+priv fn handle_ws(
+    slot: u64,
+    now: u64,
+    cfg: Config,
+    mut conns: Vec<Conn>,
+    mut world: royale.hell.World,
+    purse: Purse,
+    mut limits: Limits,
+    mut joined: u64,
+) -> bool {
+    loop {
+        if conns[slot].closing || conns[slot].rx.len() == 0u64 { break }
+        let dec = ws_decode_frame(conns[slot].rx.view_of(), MAX_CLIENT_FRAME, true)
+        match move dec {
+            .Incomplete => break
+            .TooLarge { .. } | .Malformed => return false
+            .Frame { frame, consumed } => {
+                conns[slot].rx.consume(consumed)
+                conns[slot].last_rx_ns = now
+                conns[slot].ping_sent_ns = 0u64
+                if !conns[slot].rate.hit(now) { return false }
+
+                if frame.opcode == WS_OP_CLOSE {
+                    ws_encode_close(mut conns[slot].tx, WS_CLOSE_NORMAL, "")
+                    conns[slot].closing = true
+                    break
+                } else if frame.opcode == WS_OP_PING {
+                    ws_encode_frame(mut conns[slot].tx, true, WS_OP_PONG, frame.payload.view_of(), .None)
+                    continue
+                } else if frame.opcode == WS_OP_PONG {
+                    continue
+                }
+
+                let msg = std.bytes.Bytes.new()
+                if frame.opcode == WS_OP_CONT {
+                    if conns[slot].frag_op == 0u8 { return false }
+                    if conns[slot].frag.len() + frame.payload.len() > MAX_CLIENT_FRAME { return false }
+                    conns[slot].frag.push_bytes(frame.payload.view_of())
+                    if !frame.fin { continue }
+                    conns[slot].frag_op = 0u8
+                    msg = std.mem.replace(mut conns[slot].frag, std.bytes.Bytes.new())
+                } else {
+                    if conns[slot].frag_op != 0u8 { return false }
+                    if !frame.fin {
+                        conns[slot].frag_op = frame.opcode
+                        conns[slot].frag = move frame.payload
+                        continue
+                    }
+                    msg = move frame.payload
+                }
+
+                if conns[slot].phase is Phase.Hello {
+                    let .Some(name) = royale.hell.hello_of(msg.view_of()) else { return false }
+                    if !limits.try_join_addr(conns[slot].addr, now) {
+                        ws_encode_close(mut conns[slot].tx, WS_CLOSE_TRY_AGAIN, "Wait three seconds.")
+                        conns[slot].closing = true
+                        break
+                    }
+                    if joined >= cfg.max_players || !purse.has_room(joined) {
+                        ws_encode_close(mut conns[slot].tx, WS_CLOSE_TRY_AGAIN, "The arena is full.")
+                        conns[slot].closing = true
+                        break
+                    }
+                    if !limits.try_seat(conns[slot].addr) {
+                        ws_encode_close(mut conns[slot].tx, WS_CLOSE_TRY_AGAIN, "Four players at one address is the most.")
+                        conns[slot].closing = true
+                        break
+                    }
+                    let .Some(id) = world.join(name) else {
+                        limits.release_seat(conns[slot].addr)
+                        ws_encode_close(mut conns[slot].tx, WS_CLOSE_TRY_AGAIN, "The arena is full.")
+                        conns[slot].closing = true
+                        break
+                    }
+                    conns[slot].viewer = .Some(royale.hell.Viewer.new(id))
+                    conns[slot].phase = Phase.Joined
+                    joined += 1u64
+                } else if conns[slot].phase is Phase.Joined {
+                    if conns[slot].viewer is .Some(v) {
+                        world.hear(v.id, msg.view_of())
+                    }
+                }
+            }
+        }
+    }
+    if conns[slot].rx.len() == 0u64 && conns[slot].rx.cap() > 1024u64 {
+        conns[slot].rx = std.bytes.Bytes.new()
+    }
+    true
+}
+
+priv fn tell_all(
+    world: royale.hell.World,
+    now: u64,
+    mut fds: Vec<Option<std.os.Fd>>,
+    mut conns: Vec<Conn>,
+    mut poller: std.sys.Poller,
+    mut stats: Stats,
+    mut purse: Purse,
+) -> Vec<u64> needs { std.sys.Net, std.sys.Poll, std.tasks.Tasks } {
+    let jobs: Vec<TellJob> = []
+    let players: u64 = 0
+    for c in conns { if c.phase is Phase.Joined { players += 1 } }
+    purse.settle(now, stats.all_tx)
+    let share = purse.share(players)
+    let promised: i64 = 0
+    let first = purse.turn
+    for k in 0..conns.len() {
+        let slot = (first + k) % conns.len()
+        // Whoever is left out is owed: a viewer remembers what it hasn't told.
+        if purse.rate > 0 && promised >= purse.left { purse.turn = slot; break }
+        if !(conns[slot].phase is Phase.Joined) || conns[slot].closing { continue }
+        if unsent_len(conns[slot]) > MAX_UNSENT_BYTES { continue }
+        let opt = std.mem.replace(mut conns[slot].viewer, .None)
+        if move opt is .Some(v) {
+            v.budget = share
+            promised += share.to_i64()
+            jobs.push(TellJob {
+                slot
+                viewer: move v
+                frame: std.bytes.Bytes.new()
+            })
+        }
+    }
+    let failed: Vec<u64> = []
+    if jobs.len() == 0u64 { return failed }
+
+    let chunk_len: u64 = if jobs.len() <= 8u64 { 1 } else { 4 }
+    std.tasks.par_for_chunks_mut<TellJob>(mut jobs.slice_mut(0, jobs.len()), chunk_len, |_, mut chunk| {
+        let payload = std.bytes.Bytes.new()
+        for job in mut chunk {
+            payload.clear()
+            world.tell(mut job.viewer, mut payload)
+            ws_encode_frame(mut job.frame, true, WS_OP_BINARY, payload.view_of(), .None)
+        }
+    })
+
+    for job in move jobs {
+        let slot = job.slot
+        conns[slot].viewer = .Some(move job.viewer)
+        if conns[slot].tx.len() == 0u64 {
+            conns[slot].tx = move job.frame
+            conns[slot].tx_off = 0u64
+        } else {
+            conns[slot].tx.push_bytes(job.frame.view_of())
+        }
+        if !flush_conn(slot, now, mut fds, mut conns, mut poller, mut stats) {
+            failed.push(slot)
+        }
+    }
+    failed
+}
+
+priv fn sweep_connections(
+    now: u64,
+    mut fds: Vec<Option<std.os.Fd>>,
+    mut conns: Vec<Conn>,
+    mut free: Vec<u32>,
+    mut poller: std.sys.Poller,
+    mut world: royale.hell.World,
+    mut limits: Limits,
+    mut joined: u64,
+    mut stats: Stats,
+) needs { std.sys.Net, std.sys.Poll } {
+    for slot in 0..conns.len() {
+        let ph = conns[slot].phase
+        if ph is Phase.Free { continue }
+        if conns[slot].closing && !conns[slot].want_write {
+            close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut limits, mut joined)
+            continue
+        }
+        if conns[slot].unsent_since_ns > 0u64 && now >= conns[slot].unsent_since_ns &&
+            now - conns[slot].unsent_since_ns > UNSENT_TIMEOUT_NS
+        {
+            close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut limits, mut joined)
+            continue
+        }
+        if (ph is Phase.Http || ph is Phase.Hello) && now >= conns[slot].opened_ns &&
+            now - conns[slot].opened_ns > HELLO_TIMEOUT_NS
+        {
+            close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut limits, mut joined)
+            continue
+        }
+        if ph is Phase.Joined {
+            if conns[slot].ping_sent_ns > 0u64 {
+                if now >= conns[slot].ping_sent_ns && now - conns[slot].ping_sent_ns >= DEAD_TIMEOUT_NS {
+                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut limits, mut joined)
+                    continue
+                }
+            } else if now >= conns[slot].last_rx_ns && now - conns[slot].last_rx_ns >= PING_IDLE_NS {
+                let empty: [u8; 0] = []
+                ws_encode_frame(mut conns[slot].tx, true, WS_OP_PING, empty, .None)
+                conns[slot].ping_sent_ns = now
+                if !flush_conn(slot, now, mut fds, mut conns, mut poller, mut stats) {
+                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut limits, mut joined)
+                }
+            }
+        }
+    }
+    limits.prune_joins(now)
+}
+
+priv fn format_ms2(ns: u64) -> str {
+    let hundredths = (ns + 5_000u64) / 10_000u64
+    let whole = hundredths / 100u64
+    let frac = hundredths % 100u64
+    if frac < 10u64 { "$whole.0$frac" } else { "$whole.$frac" }
+}
+
+priv fn print_stats(now: u64, world: royale.hell.World, joined: u64, mut stats: Stats) needs { std.sys.Stdio } {
+    if stats.ticks == 0u64 { return }
+    let alive: u64 = 0
+    for s in world.souls { if s.up() { alive += 1u64 } }
+    let avg_ns = stats.tick_sum_ns / stats.ticks
+    let elapsed = if now > stats.since_ns { now - stats.since_ns } else { 1u64 }
+    let bps = if stats.bytes_tx <= std.u64.MAX / NS_PER_SEC {
+        stats.bytes_tx * NS_PER_SEC / elapsed
+    } else {
+        stats.bytes_tx / (elapsed / NS_PER_SEC)
+    }
+    println("players=$joined alive=$alive tick_avg_ms=${format_ms2(avg_ns)} tick_max_ms=${format_ms2(stats.tick_max_ns)} out_bps=$bps")
+    stats.since_ns = now
+    stats.ticks = 0u64
+    stats.tick_sum_ns = 0u64
+    stats.tick_max_ns = 0u64
+    stats.bytes_tx = 0u64
+}
+
+priv fn accept_batch(
+    listener: std.os.Fd,
+    now: u64,
+    mut fds: Vec<Option<std.os.Fd>>,
+    mut conns: Vec<Conn>,
+    mut free: Vec<u32>,
+    mut poller: std.sys.Poller,
+    mut limits: Limits,
+) -> bool needs { std.sys.Net, std.sys.Poll, std.os.Libc } {
+    let accepted: u64 = 0
+    let retries: u64 = 0
+    while accepted < 128u64 {
+        let cfd = match (try std.sys.Net.accept_nonblocking(listener)) {
+            .Ok(fd) => move fd
+            .Err(err) => {
+                if is_would_block(err) { break }
+                if is_transient_accept(err) {
+                    retries += 1u64
+                    if retries >= 32u64 { break }
+                    continue
+                }
+                break
+            }
+        }
+        if !limits.try_open_socket() {
+            std.sys.Net.close_quiet(move cfd)
+            continue
+        }
+        let peer_bits: u32 = std.os.peer_addr(cfd) ?? 0x7f00_0001u32
+        let addr = ""
+        let addr_counted = false
+        if !is_loopback_v4(peer_bits) {
+            let ip_txt = std.sys.Ipv4Addr.from_bits(peer_bits).text()
+            if !limits.try_add_addr(ip_txt) {
+                limits.close_socket()
+                std.sys.Net.close_quiet(move cfd)
+                continue
+            }
+            addr = move ip_txt
+            addr_counted = true
+        }
+
+        let slot = match (try free.pop()) {
+            .Ok(raw_idx) => {
+                let idx = raw_idx.to_u64()
+                let prev = std.mem.replace<Option<std.os.Fd>>(mut fds[idx], .Some(move cfd))
+                if move prev is .Some(old) { std.sys.Net.close_quiet(move old) }
+                conns[idx].phase = Phase.Http
+                conns[idx].peer_bits = peer_bits
+                conns[idx].addr = move addr
+                conns[idx].addr_counted = addr_counted
+                conns[idx].rx.clear()
+                conns[idx].tx.clear()
+                conns[idx].frag.clear()
+                conns[idx].tx_off = 0u64
+                conns[idx].want_write = false
+                conns[idx].closing = false
+                conns[idx].opened_ns = now
+                conns[idx].last_rx_ns = now
+                conns[idx].ping_sent_ns = 0u64
+                conns[idx].unsent_since_ns = 0u64
+                conns[idx].rate = FrameRate {}
+                conns[idx].frag_op = 0u8
+                conns[idx].viewer = .None
+                idx
+            }
+            .Err(_) => {
+                let idx = fds.len_linear()
+                fds.push_linear(.Some(move cfd))
+                conns.push(Conn {
+                    phase: Phase.Http
+                    peer_bits
+                    addr: move addr
+                    addr_counted
+                    rx: std.bytes.Bytes.new()
+                    tx: std.bytes.Bytes.new()
+                    frag: std.bytes.Bytes.new()
+                    opened_ns: now
+                    last_rx_ns: now
+                })
+                idx
+            }
+        }
+        let reg_ok = if fds[slot] is .Some(ref_fd) {
+            (try std.sys.Poll.register_fd(mut poller, ref_fd.borrow(), std.sys.Token { raw: slot }, std.sys.Interest.of(.Readable))) is .Ok(_)
+        } else {
+            false
+        }
+        if !reg_ok {
+            if conns[slot].addr_counted {
+                limits.release_addr(conns[slot].addr)
+                conns[slot].addr_counted = false
+            }
+            limits.close_socket()
+            let prev = std.mem.replace<Option<std.os.Fd>>(mut fds[slot], .None)
+            if move prev is .Some(dead) { std.sys.Net.close_quiet(move dead) }
+            conns[slot].phase = Phase.Free
+            if slot <= std.u32.MAX_U64 { free.push(slot.to_u32()) }
+            break
+        }
+        accepted += 1u64
+    }
+    accepted >= 128u64
+}
+
+priv fn run_server(cfg: Config)
+    needs {
+        std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs,
+        std.sys.Stdio, std.sys.Signals, std.sys.Random,
+        std.os.Libc, std.tasks.Tasks
+    }
+{
+    // Open signals before PoolTasks spawns worker threads so all threads inherit the mask.
+    let sig_opt: Option<std.sys.SignalWatcher> = match (try std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])) {
+        .Ok(sw) => .Some(move sw)
+        .Err(_) => .None
+    }
+    defer {
+        if move sig_opt is .Some(sw) {
+            match (try std.sys.Signals.close(move sw)) {
+                .Ok(_) => ()
+                .Err(_) => ()
+            }
+        }
+    }
+
+    let bind_ip = if cfg.open { std.sys.Ipv4Addr.UNSPECIFIED } else { std.sys.Ipv4Addr.LOCALHOST }
+    let listener = std.sys.Net.listen(
+        std.sys.SocketAddr.v4(bind_ip, cfg.port),
+        std.sys.ListenOptions { backlog: 1024 },
+    ) catch {
+        std.sys.IoError { .. } => {
+            eprintln("error: could not bind ${bind_ip.text()}:${cfg.port}")
+            return
+        }
+    }
+    defer std.sys.Net.close_quiet(move listener)
+    let bound_port = std.sys.Net.local_port(listener) catch { std.sys.IoError { .. } => cfg.port }
+    if (try std.sys.Net.set_nonblocking(listener, true)) is .Err(_) {
+        eprintln("error: could not set listener non-blocking")
+        return
+    }
+
+    let poller = std.sys.Poll.open() catch {
+        std.sys.IoError { .. } => {
+            eprintln("error: could not open poller")
+            return
+        }
+    }
+    defer {
+        match (try std.sys.Poll.close(mut poller)) {
+            .Ok(_) => ()
+            .Err(_) => ()
+        }
+    }
+
+    if (try std.sys.Poll.register_fd(mut poller, listener.borrow(), std.sys.Token { raw: LISTEN_TOK }, std.sys.Interest.of(.Readable))) is .Err(_) {
+        eprintln("error: could not register listener")
+        return
+    }
+    if sig_opt is .Some(sw) {
+        if std.sys.Signals.poll_fd(sw) is .Some(sfd) {
+            if (try std.sys.Poll.register_fd(mut poller, sfd, std.sys.Token { raw: SIG_TOK }, std.sys.Interest.of(.Readable))) is .Err(_) {
+                eprintln("warning: could not register signal watcher")
+            }
+        }
+    }
+
+    let hall = load_hall(cfg.hall_path)
+    let world = royale.hell.World.new(random_seed(), cfg.souls)
+    world.show_hall(hall.clone())
+    // The war is under way before anybody arrives.
+    for _ in 0..1500u64 { world.step() }
+
+    let limits = Limits.new(cfg.max_players) catch {
+        std.sys.IoError { .. } => Limits.with_key(
+            std.crypto.SipKey.from_bytes([1u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]),
+            cfg.max_players,
+        )
+    }
+    let docs_root = std.sys.Fs.resolve(cfg.docs_dir) ?? ""
+
+    let fds = Vec.new_linear<Option<std.os.Fd>>()
+    let conns: Vec<Conn> = []
+    let free: Vec<u32> = []
+    let events: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
+    let joined: u64 = 0
+
+    let start_ns = std.sys.Clock.now()
+    let tick_base_ns = start_ns
+    let tick_step: u64 = 0
+    let last_housekeep_ns = start_ns
+    let stats = Stats { since_ns: start_ns }
+    let purse = Purse.new(cfg.upload, start_ns)
+    let running = true
+    let more_accept = false
+
+    println("http://${bind_ip.text()}:$bound_port/")
+
+    while running {
+        let now = std.sys.Clock.now()
+        let next_tick_ns = tick_base_ns + (tick_step * NS_PER_SEC) / TICK_HZ
+
+        while running && now >= next_tick_ns {
+            if now - next_tick_ns > MAX_BEHIND_NS {
+                tick_base_ns = now
+                tick_step = 0u64
+                next_tick_ns = now
+            }
+            let t0 = std.sys.Clock.now()
+            world.step()
+            if world.ascent() is .Some(a) {
+                let wall = std.sys.Clock.wall().ns
+                let when = if wall > 0i64 { (wall / NS_PER_SEC.to_i64()).to_u64() } else { 0u64 }
+                hall.add(a, when)
+                save_hall(cfg.hall_path, hall)
+                world.show_hall(hall.clone())
+            }
+            if world.due() {
+                let drop_slots = tell_all(world, t0, mut fds, mut conns, mut poller, mut stats, mut purse)
+                for slot in drop_slots {
+                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut limits, mut joined)
+                }
+            }
+            let dt = std.sys.Clock.now() - t0
+            stats.ticks += 1u64
+            stats.tick_sum_ns += dt
+            if dt > stats.tick_max_ns { stats.tick_max_ns = dt }
+
+            tick_step += 1u64
+            if tick_step >= 3000u64 {
+                tick_base_ns += (tick_step * NS_PER_SEC) / TICK_HZ
+                tick_step = 0u64
+            }
+            now = std.sys.Clock.now()
+            next_tick_ns = tick_base_ns + (tick_step * NS_PER_SEC) / TICK_HZ
+        }
+
+        if now >= last_housekeep_ns + HOUSEKEEP_NS {
+            sweep_connections(now, mut fds, mut conns, mut free, mut poller, mut world, mut limits, mut joined, mut stats)
+            last_housekeep_ns = now
+        }
+        if now >= stats.since_ns + STATS_PERIOD_NS {
+            print_stats(now, world, joined, mut stats)
+        }
+
+        if !running { break }
+        if more_accept {
+            more_accept = accept_batch(listener, now, mut fds, mut conns, mut free, mut poller, mut limits)
+        }
+
+        let wait_ns: u64 = if more_accept {
+            0u64
+        } else {
+            let cur = std.sys.Clock.now()
+            if cur < next_tick_ns { next_tick_ns - cur } else { 0u64 }
+        }
+        events.clear()
+        match (try std.sys.Poll.wait(mut poller, mut events, .Some(wait_ns))) {
+            .Ok(_) => ()
+            .Err(err) => if !is_would_block(err) { eprintln("warning: poll wait failed") }
+        }
+        let ev_now = std.sys.Clock.now()
+
+        for k in 0..events.len() {
+            let tok = events[k].token.raw
+            if tok == SIG_TOK {
+                if sig_opt is .Some(sw) {
+                    if (try std.sys.Signals.try_recv(sw)) is .Ok(.Some(_)) {
+                        running = false
+                        break
+                    }
+                }
+                continue
+            }
+            if tok == LISTEN_TOK {
+                more_accept = accept_batch(listener, ev_now, mut fds, mut conns, mut free, mut poller, mut limits)
+                continue
+            }
+            let slot = tok
+            if slot >= conns.len() || conns[slot].phase is Phase.Free { continue }
+
+            if conns[slot].want_write {
+                if !flush_conn(slot, ev_now, mut fds, mut conns, mut poller, mut stats) {
+                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut limits, mut joined)
+                    continue
+                }
+                if conns[slot].closing && !conns[slot].want_write {
+                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut limits, mut joined)
+                    continue
+                }
+            }
+
+            let ev_read = events[k].readable || events[k].hangup || events[k].error
+            if !ev_read || conns[slot].closing { continue }
+
+            let cap_read: u64 = if conns[slot].phase is Phase.Http { MAX_HEAD_BYTES + 1u64 } else { 1024 }
+            let got = if fds[slot] is .Some(ref_fd) { recv_nb(ref_fd, mut conns[slot].rx, cap_read) } else { -2i64 }
+            if got == 0i64 || got < -1i64 {
+                close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut limits, mut joined)
+                continue
+            }
+
+            if conns[slot].phase is Phase.Http {
+                handle_http(slot, ev_now, cfg, docs_root, world.souls.len(), joined, mut conns, mut limits)
+            }
+            if (conns[slot].phase is Phase.Hello || conns[slot].phase is Phase.Joined) && !conns[slot].closing && conns[slot].rx.len() > 0u64 {
+                if !handle_ws(slot, ev_now, cfg, mut conns, mut world, purse, mut limits, mut joined) {
+                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut limits, mut joined)
+                    continue
+                }
+            }
+
+            if !flush_conn(slot, ev_now, mut fds, mut conns, mut poller, mut stats) {
+                close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut limits, mut joined)
+                continue
+            }
+            if conns[slot].closing && !conns[slot].want_write {
+                close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut limits, mut joined)
+            }
+        }
+    }
+
+    print_stats(std.sys.Clock.now(), world, joined, mut stats)
+    Vec.drain_with<Option<std.os.Fd>>(move fds) { move opt =>
+        if move opt is .Some(cfd) { std.sys.Net.close_quiet(move cfd) }
+    }
+}
+
+pub fn main() {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let cfg = parse_config()
+        run_server(cfg)
+    }
+}

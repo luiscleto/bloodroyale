@@ -1,0 +1,151 @@
+/// The minds of demons nobody plays. They only know what stands near them, and whatever glows.
+namespace royale.hell
+
+fn World.think(mut w: World, i: u64) {
+    let s = w.souls[i]
+    s.mind.next -= TICK
+    if s.mind.next <= 0.0 {
+        s.mind.next = w.dice.between(0.22, 0.42)
+        w.choose(i, mut s)
+    }
+    w.steer(i, mut s)
+    w.souls[i].mind = s.mind
+    w.souls[i].want = s.want
+}
+
+/// Picks a victim, or decides to run.
+priv fn World.choose(mut w: World, i: u64, mut s: Soul) {
+    let me = s.body
+    // A horn, or a rite, leaves no choice.
+    if w.priest != NOBODY && w.priest.to_u64() != i && (s.mind.nerve > 0.25 || s.rank > BEAST) { s.mind.target = w.priest; s.mind.fleeing = false; return }
+    if s.frenzy > 0.0 && s.mind.target != NOBODY && w.souls[s.mind.target.to_u64()].up() { return }
+
+    let near: Vec<u32> = []
+    let sight = 11.0 + 3.0 * s.scale
+    w.near(me.x, me.y, sight, mut near)
+    let best = NOBODY
+    let worth: f32 = 0.0
+    let dread: f32 = 0.0
+    let dread_of = NOBODY
+    // Small ones near a giant give each other courage.
+    let pack: f32 = 0.0
+    for id in near { if w.souls[id.to_u64()].scale < s.scale * 1.3 { pack += 1.0 } }
+    for id in near {
+        if id.to_u64() == i { continue }
+        let o = w.souls[id.to_u64()]
+        let d = far(me, o.body)
+        if d > sight || std.f32.abs(o.body.z - me.z) > 5.0 + 2.0 * s.scale { continue }
+        let threat = o.scale / s.scale
+        if threat > 1.45 && o.rank > s.rank {
+            let fear = (threat - 1.0) * 2.0 - pack * 0.16 - s.mind.nerve * 1.6 - (if s.mind.hunter { 0.8 } else { 0.0 })
+            if fear > 0.0 {
+                let f = fear / (d + 2.0)
+                if f > dread { dread = f; dread_of = id }
+                continue
+            }
+        }
+        // Richer, closer and more wounded is better. Changing one's mind costs a little.
+        let v = (1.0 + std.f32.sqrt(o.power)) * (1.6 - o.hp / o.max_hp()) / (d + 1.5) * (if id == s.mind.target { 1.5 } else { 1.0 })
+        if o.guard > 0.5 { continue }
+        if v > worth { worth = v; best = id }
+    }
+    s.mind.fleeing = dread_of != NOBODY
+    s.mind.target = if s.mind.fleeing { dread_of } else { best }
+    if s.mind.target != NOBODY { return }
+
+    // Nobody about: towards a relic, a beacon, or where the bodies are.
+    let dx = s.mind.gx - me.x
+    let dy = s.mind.gy - me.y
+    if dx * dx + dy * dy > 36.0 && w.dice.roll() > 0.06 { return }
+    let roll = w.dice.roll()
+    if roll < 0.4 && w.humble(i) && s.relic == NOTHING && w.things.len() > 0 {
+        let t = w.things[w.dice.below(w.things.len())]
+        if !t.laid && std.f32.abs(t.x - me.x) + std.f32.abs(t.y - me.y) < 90.0 { s.mind.gx = t.x; s.mind.gy = t.y; return }
+    }
+    if (s.mind.hunter && roll < 0.85) || roll > 0.93 {
+        let id = w.board[w.dice.below(4)]
+        if id != NOBODY && id.to_u64() != i && w.souls[id.to_u64()].rank >= RANK_BEACON {
+            s.mind.gx = w.souls[id.to_u64()].body.x
+            s.mind.gy = w.souls[id.to_u64()].body.y
+            return
+        }
+    }
+    // Otherwise to one of the two nearest places that draw a crowd, or anywhere.
+    let best: u64 = 0
+    let least: f32 = 1000000.0
+    for k in 0..5u64 {
+        let d = std.f32.abs(w.lures[k].x - me.x) + std.f32.abs(w.lures[k].y - me.y) + w.dice.between(0.0, 90.0)
+        if d < least { least = d; best = k }
+    }
+    let r = (if w.dice.roll() < 0.85 { 13.0 } else { 80.0 }) * std.f32.sqrt(w.dice.roll())
+    let (sin, cos) = std.f32.sin_cos(w.dice.between(0.0, std.f32.TAU))
+    s.mind.gx = std.f32.clamp(w.lures[best].x + r * cos, 30.0, WORLD - 30.0)
+    s.mind.gy = std.f32.clamp(w.lures[best].y + r * sin, 30.0, WORLD - 30.0)
+}
+
+/// Turns what a mind wants into what a hand would press.
+priv fn World.steer(mut w: World, i: u64, mut s: Soul) {
+    let me = s.body
+    let gx = s.mind.gx - me.x
+    let gy = s.mind.gy - me.y
+    let buttons: u8 = 0
+    let run: f32 = 1.0
+    if s.mind.target != NOBODY && w.souls[s.mind.target.to_u64()].up() {
+        let o = w.souls[s.mind.target.to_u64()]
+        let dx = o.body.x - me.x
+        let dy = o.body.y - me.y
+        let d = std.f32.max(std.f32.sqrt(dx * dx + dy * dy), 0.01)
+        let reach = reach_of(s.scale) + girth_of(o.scale)
+        s.want.yaw = std.f32.atan2(dy, dx)
+        if s.mind.fleeing {
+            gx = -dx
+            gy = -dy
+            s.want.yaw = std.f32.atan2(-dy, -dx)
+            if d < reach_of(o.scale) + 2.0 { buttons = buttons | B_DASH }
+            if s.relic == MAW || s.relic == SKULL { s.want.yaw = std.f32.atan2(dy, dx); buttons = buttons | B_RELIC }
+        } else {
+            // Circles a little instead of standing in front of the axe.
+            let lean = if d < reach * 1.4 { 0.75 * s.mind.side } else { 0.12 * s.mind.side }
+            gx = dx / d - dy / d * lean
+            gy = dy / d + dx / d * lean
+            if d < reach * 0.8 { run = 0.35 }
+            if d < reach { buttons = buttons | B_SWING }
+            if d > reach && d < 7.0 + 7.0 * s.scale && w.dice.roll() < 0.05 { buttons = buttons | B_WAVE }
+            if d < 2.0 + 2.0 * s.scale && w.dice.roll() < 0.02 { buttons = buttons | B_SLAM }
+            if d > reach + 1.0 && d < reach + 7.0 && w.dice.roll() < 0.02 { buttons = buttons | B_DASH }
+            if s.relic != NOTHING && (o.rank >= TYRANT || w.dice.roll() < 0.002) && w.dice.roll() < 0.05 { buttons = buttons | B_RELIC }
+        }
+        s.want.far = d
+    } else {
+        s.mind.target = NOBODY
+        s.want.yaw = std.f32.atan2(gy, gx)
+        if (s.relic == NAIL || s.relic == HORN) && w.board[0] != NOBODY && w.souls[w.board[0].to_u64()].rank >= RANK_BEACON && w.dice.roll() < 0.004 { buttons = buttons | B_RELIC }
+    }
+    let long = std.f32.max(std.f32.sqrt(gx * gx + gy * gy), 0.01)
+    let mx = gx / long
+    let my = gy / long
+    // Looks a few steps ahead: away from the sea, and over or around what is in the way.
+    let look = 2.2 + 0.8 * s.scale
+    let there = step_height(w.ground.top, me.x + mx * look, me.y + my * look)
+    if there < w.tide - 0.4 * s.scale && there < me.z + 0.5 {
+        let best = there
+        for k in 0..8u64 {
+            let (sin, cos) = std.f32.sin_cos(k.to_f32() * 0.7853982 + s.mind.side)
+            let h = step_height(w.ground.top, me.x + cos * look * 2.0, me.y + sin * look * 2.0)
+            if h > best && h < me.z + 6.0 { best = h; mx = cos; my = sin }
+        }
+        s.mind.gx = mix(me.x, WORLD / 2.0, 0.4)
+        s.mind.gy = mix(me.y, WORLD / 2.0, 0.4)
+    } else if there > me.z + climb_of(s.scale) {
+        if there < me.z + 2.4 + 0.5 * s.scale { buttons = buttons | B_JUMP } else {
+            let t = mx
+            mx = mx * 0.2 - my * s.mind.side
+            my = my * 0.2 + t * s.mind.side
+            if w.dice.roll() < 0.03 { s.mind.side = -s.mind.side }
+        }
+    }
+    s.want.mx = mx * run
+    s.want.my = my * run
+    s.want.buttons = buttons
+    s.held = 0
+}

@@ -1,0 +1,9 @@
+/// What a player sees: reads the arena's words, moves the player without waiting, and turns it all
+/// into numbers a graphics card eats. The shaders are here too.
+Package {
+    name: "royale.view"
+    version: "0.1.0"
+    caps: []
+    deps: [Dep { name: "royale.hell", source: .Path { path: "../hell" } }]
+    ffi: Ffi { symbols: ["view_*"] }
+}

@@ -1,0 +1,7 @@
+/// The arena: ground, demons, minds, relics, the tide, and the words an arena speaks to its players.
+/// The same code runs in a server and in a browser tab. It has no clock, network or randomness.
+Package {
+    name: "royale.hell"
+    version: "0.1.0"
+    caps: []
+}

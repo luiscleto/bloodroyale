@@ -1,0 +1,13 @@
+/// What the page's sound worker calls.
+namespace royale.din
+
+/// How many samples sound `i` has, writing those that fit.
+@export("din_play")
+pub fn din_play(i: u32, mut out: [f32]) -> u32 {
+    let s = play(i)
+    for k in 0..std.num.min(s.len(), out.len()) { out[k] = s[k] }
+    s.len().to_u32()
+}
+
+@export("din_count")
+pub fn din_count() -> u32 { count() }
