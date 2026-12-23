@@ -496,6 +496,9 @@ test "talk reaches everybody once, and nobody can shout for ever" {
     assert out.len() == 0
     // Four at a breath. The fifth is told off, and nobody else hears it.
     for _ in 0..20u64 { assert r.hear(a, [P_SAY, 104]) }
+    // Whoever is out of breath isn't even read.
+    let owed = r.members[a.to_u64()].owed.len()
+    assert r.hear(a, [P_SAY, 1]) && r.members[a.to_u64()].owed.len() > owed
     r.tell(b, mut out)
     assert out.len() == 3 * 11
     r.leave(b)

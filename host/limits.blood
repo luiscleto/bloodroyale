@@ -16,6 +16,8 @@ pub const LEAST_PROGRESS: u64 = 4096
 pub const PING_IDLE_NS: u64 = 20_000_000_000
 pub const DEAD_TIMEOUT_NS: u64 = 10_000_000_000
 pub const MAX_STATIC_BYTES: u64 = 64 * 1024 * 1024
+/// Bytes that may wait for everybody together before no more files are handed out. The arena goes on.
+pub const MAX_ALL_UNSENT: u64 = 256 * 1024 * 1024
 
 /// What may be sent, so that a host with a small or metered line never goes over it.
 pub struct Purse {

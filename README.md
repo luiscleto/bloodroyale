@@ -110,6 +110,8 @@ Put the password and the key in `ROYALE_PASSWORD` and `ROYALE_OWNER` instead if 
 
 To update it without cutting anybody off, send it `SIGUSR1`. Players see a countdown, then the server ends, and their pages wait for the new one and go back in. With nobody in, it ends at once. Whatever runs it should start the new version within two minutes.
 
+Behind a proxy on the same machine (Caddy, nginx, a tunnel) it tells visitors apart by the last address in `X-Forwarded-For`, so the proxy must add the visitor's. Caddy and `cloudflared` do. nginx needs `proxy_set_header X-Forwarded-For $remote_addr;`.
+
 To let friends in without opening a port or paying for anything, put a tunnel in front:
 
 ```sh

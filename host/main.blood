@@ -273,6 +273,13 @@ priv fn unsent_len(c: Conn) -> u64 {
     if c.tx.len() > c.tx_off { c.tx.len() - c.tx_off } else { 0u64 }
 }
 
+/// What waits for everybody together.
+priv fn all_unsent(conns: Vec<Conn>) -> u64 {
+    let sum: u64 = 0
+    for k in 0..conns.len() { sum += unsent_len(conns[k]) }
+    sum
+}
+
 priv fn flush_conn(
     slot: u64,
     now: u64,
@@ -592,6 +599,13 @@ priv fn handle_http(
             bytes.view_of(),
             head_only,
         )
+        conns[slot].closing = true
+        return
+    }
+
+    // Each gets a copy, and many who take one and read it slowly would fill the machine.
+    if all_unsent(conns) > MAX_ALL_UNSENT {
+        push_http_empty(mut conns[slot].tx, "503 Service Unavailable", "Retry-After: 10\r\n")
         conns[slot].closing = true
         return
     }

@@ -384,6 +384,42 @@ test "nobody gets a room with another secret that leads to the same code" {
     assert r.kept.len() == 0
 }
 
+priv fn met(serial: u32, addr: str) -> Conn {
+    Conn { serial, phase: Phase.Meet, addr: addr.clone(), rx: std.bytes.Bytes.new(), tx: std.bytes.Bytes.new(), frag: std.bytes.Bytes.new() }
+}
+
+test "one address can't fill a room's door, nor anybody's memory" {
+    let key = std.crypto.SipKey.from_bytes([1u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
+    let lim = Limits.with_key(key, 5)
+    let r = Rooms.new(3)
+    let conns: Vec<Conn> = [met(1, "h")]
+    assert handle_meet(0, 0, "open\t0123456789abcdef\tpit\t8\t100\t0\t1\t5", mut conns, mut r, mut lim)
+    let knock = "knock\t${code_of("0123456789abcdef")}"
+    for k in 1..7u64 {
+        conns.push(met(k.to_u32() + 1, "a"))
+        assert handle_meet(k, k * JOIN_COOLDOWN_NS, knock, mut conns, mut r, mut lim)
+        assert conns[k].closing == (k > GUESTS_PER_ADDR)
+    }
+    conns.push(met(9, "b"))
+    assert handle_meet(7, 1, knock, mut conns, mut r, mut lim) && !conns[7].closing
+    // One of them left: there is room for another.
+    conns[1].party = Party.Nobody
+    conns.push(met(10, "a"))
+    assert handle_meet(8, 9 * JOIN_COOLDOWN_NS, knock, mut conns, mut r, mut lim) && !conns[8].closing
+    // The host talks and talks, and the guest doesn't read.
+    let long = "word\t9\t${"x".repeat(16000)}"
+    for _ in 0..200u64 { assert handle_meet(0, 1, long, mut conns, mut r, mut lim) }
+    assert unsent_len(conns[7]) > MAX_MEET_UNSENT && unsent_len(conns[7]) < MAX_MEET_UNSENT + 2 * MAX_MEET_FRAME
+    // Which counts among what waits for everybody.
+    assert all_unsent(conns) >= unsent_len(conns[7]) + unsent_len(conns[0]) && all_unsent(conns) < MAX_ALL_UNSENT
+}
+
+test "a browser is told not to guess what a file is" {
+    let out = std.bytes.Bytes.new()
+    push_http_response(mut out, "200 OK", "text/plain", "", std.bytes.of_str("hi").view_of(), false)
+    assert (out.to_str() ?? "").contains("\r\nX-Content-Type-Options: nosniff\r\n")
+}
+
 test "one room can't use up what keeps people out of the others" {
     let r = Rooms.new(3)
     assert r.open("0123456789abcdef", "pit", 8, 100, 5, false, true, 1, "h") is .Ok(_)
