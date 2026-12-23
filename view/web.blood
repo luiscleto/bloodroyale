@@ -285,6 +285,48 @@ pub fn view_hall(handle: u64, mut out: [u8]) -> u32 {
     copy(b, mut out)
 }
 
+/// What was said since this was last asked.
+@export("view_talk")
+pub fn view_talk(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(v) = std.hot.try_box_take<View>(handle) else { return 0 }
+    defer { std.hot.box_put<View>(handle, move v) }
+    let s = std.mem.replace(mut v.talk, "")
+    let b: [u8] = std.bytes.of_str(s).view_of()
+    copy(b, mut out)
+}
+
+/// Who is here.
+@export("view_room")
+pub fn view_room(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(v) = std.hot.try_box_take<View>(handle) else { return 0 }
+    defer { std.hot.box_put<View>(handle, move v) }
+    let b: [u8] = std.bytes.of_str(v.room).view_of()
+    copy(b, mut out)
+}
+
+/// A packet with words in it: watching under a name (3), the password (6), something said (7), or the
+/// owner's key (9).
+@export("view_tell")
+pub fn view_tell(kind: u32, words: [u8], mut out: [u8]) -> u32 {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(kind.to_u8())
+    let s = std.bytes.to_str(words) ?? ""
+    b.push_str(s[0..std.text.floor_char_boundary(s, std.num.min(s.len(), royale.hell.LINE - 1))])
+    copy(b.view_of(), mut out)
+}
+
+/// Throws a member out.
+@export("view_throw")
+pub fn view_throw(who: u32, mut out: [u8]) -> u32 { copy([royale.hell.P_THROW, (who & 255).to_u8(), ((who >> 8) & 255).to_u8()], mut out) }
+
+/// Words from elsewhere, fit to be shown.
+@export("view_clean")
+pub fn view_clean(words: [u8], mut out: [u8]) -> u32 {
+    let s = royale.hell.spoken(std.bytes.to_str(words) ?? "", 60)
+    let b: [u8] = std.bytes.of_str(s).view_of()
+    copy(b, mut out)
+}
+
 /// The first frame a player sends.
 @export("view_join")
 pub fn view_join(name: [u8], mut out: [u8]) -> u32 {
@@ -295,14 +337,13 @@ pub fn view_join(name: [u8], mut out: [u8]) -> u32 {
 }
 
 /// The other things to say, by number: look through the pair of eyes before (0) or the next (1),
-/// rise (2), or come in only to watch (3).
+/// or rise (2).
 @export("view_say")
 pub fn view_say(what: u32, mut out: [u8]) -> u32 {
     match what {
         0 => copy([royale.hell.P_LOOK, 0], mut out)
         1 => copy([royale.hell.P_LOOK, 1], mut out)
-        2 => copy([royale.hell.P_RISE], mut out)
-        _ => copy([royale.hell.P_WATCH], mut out)
+        _ => copy([royale.hell.P_RISE], mut out)
     }
 }
 

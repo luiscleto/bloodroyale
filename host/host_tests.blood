@@ -210,8 +210,8 @@ test "http parsing, upgrade detection, and proxy IP trust" {
     assert resolve_client_addr(0x7f00_0001u32, req2) == "198.51.100.7"
 
     // arena.json formatting.
-    let j = arena_json("Hell \"One\"", 3000, 12, 200)
-    assert j == "{\"name\":\"Hell \\\"One\\\"\",\"souls\":3000,\"players\":12,\"most\":200,\"version\":${royale.hell.VERSION}}"
+    let j = arena_json("Hell \"One\"", 3000, 12, 200, true, false)
+    assert j == "{\"name\":\"Hell \\\"One\\\"\",\"souls\":3000,\"players\":12,\"most\":200,\"locked\":true,\"rooms\":false,\"version\":${royale.hell.VERSION}}"
 }
 
 test "limits enforce per-address sockets, total cap, join cooldown, and frame rate" {
@@ -266,6 +266,10 @@ test "cli config parses all flags" {
         std.sys.Env.Test.push_arg("--hall=/tmp/h.txt")
         std.sys.Env.Test.push_arg("--upload=100")
         std.sys.Env.Test.push_arg("--open")
+        std.sys.Env.Test.push_arg("--password=let me in")
+        std.sys.Env.Test.push_arg("--owner")
+        std.sys.Env.Test.push_arg("mine")
+        std.sys.Env.Test.push_arg("--rooms=7")
         std.sys.Env.Test.push_arg("--name")
         std.sys.Env.Test.push_arg("My Arena")
         let cfg = parse_config()
@@ -275,6 +279,7 @@ test "cli config parses all flags" {
         assert cfg.docs_dir == "/tmp/d"
         assert cfg.hall_path == "/tmp/h.txt"
         assert cfg.open
+        assert cfg.password == "let me in" && cfg.owner == "mine" && cfg.rooms == 7u64
         assert cfg.upload == 100u64
         assert cfg.name == "My Arena"
     }
@@ -293,4 +298,64 @@ test "a purse never spends more than the line carries" {
     assert p.has_room(300) && !p.has_room(2000)
     let free = Purse.new(0, 0)
     assert free.has_room(100000) && free.share(100000) == royale.hell.BUDGET
+}
+
+test "a room's code can be taken back by its host and by nobody else" {
+    let secret = "0123456789abcdef"
+    let code = code_of(secret)
+    assert code == code_of(secret) && code != code_of("0123456789abcdeg")
+    let r = Rooms.new(2)
+    assert r.open(secret, "Luis's fucking pit", 8, 2500, 5, true, true, 1, "a") == .Ok(code.clone())
+    let .Some(i) = r.find(code) else { assert false; return }
+    assert r.list[i].name == "Luis's ****ing pit"
+    // The line broke and the host is back on another one, before the old one was found dead.
+    assert r.open(secret, "pit", 8, 2500, 5, true, true, 2, "a") == .Ok(code.clone())
+    assert r.list.len() == 1 && r.of_host(1) is .None
+    r.close(1)
+    assert r.find(code) is .Some(_)
+    assert r.open("another secret of mine", "x", 8, 100, 5, false, false, 3, "b") is .Ok(_)
+    assert r.open("one room more than most", "x", 8, 100, 5, false, true, 4, "c") is .Err(_)
+    r.close(2)
+    assert r.find(code) is .None
+    // The one that is left isn't listed, but can be found by whoever has its code.
+    assert r.json() == "{\"rooms\":[],\"arenas\":[]}"
+    assert r.find(code_of("another secret of mine")) is .Some(_)
+    assert r.open("short", "x", 8, 100, 5, false, true, 4, "c") is .Err(_)
+}
+
+test "whoever is thrown out of a room stays out for ten minutes" {
+    let r = Rooms.new(2)
+    let secret = "0123456789abcdef"
+    let code = code_of(secret)
+    assert r.open(secret, "pit", 8, 100, 5, false, true, 1, "h") is .Ok(_)
+    r.knock(0, 7, "a")
+    r.knock(0, 8, "b")
+    // The host's line breaks and comes back, and the guest is thrown out only then.
+    assert r.open(secret, "pit", 8, 100, 5, false, true, 2, "h") is .Ok(_)
+    r.bar(0, 7, 5)
+    r.bar(0, 99, 5)
+    assert r.barred(code, "a", BAR_NS) && !r.barred("skull-abd", "a", 6) && !r.barred(code, "b", 6)
+    assert !r.barred(code, "a", BAR_NS + 5)
+    let key = std.crypto.SipKey.from_bytes([1u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
+    let lim = Limits.with_key(key, 5)
+    lim.bar("a", 100)
+    lim.bar("a", 50)
+    assert lim.is_barred("a", 99) && !lim.is_barred("a", 100) && !lim.is_barred("b", 1)
+    lim.prune_joins(99)
+    assert lim.is_barred("a", 99)
+}
+
+test "servers are listed while they say they are there, and never as an address in somebody's house" {
+    let r = Rooms.new(2)
+    assert r.announce("Hell.Example.com", "a", 0)
+    assert r.announce("hell.example.com:8443", "a", 0) && !r.announce("three.example.com", "a", 0)
+    assert r.announce("hell.example.com", "a", 10) && r.arenas.len() == 2
+    assert r.json() == "{\"rooms\":[],\"arenas\":[\"hell.example.com\",\"hell.example.com:8443\"]}"
+    r.prune(ARENA_LIFE_NS + 5)
+    assert r.arenas.len() == 1
+    for bad in ["localhost", "127.0.0.1", "192.168.1.1:80", "printer.local", "a.b/c", "x.com:0", "x.com:99999", "user@x.com", "-a.com", "a..com", "[::1]", "x.com\"", ""] { assert !is_address(bad) }
+    let none = Rooms.new(0)
+    assert !none.announce("hell.example.com", "a", 0)
+    assert query_of("/announce?x=1&at=hell.example.com%3A8443", "at") == .Some("hell.example.com:8443")
+    assert query_of("/announce", "at") is .None
 }

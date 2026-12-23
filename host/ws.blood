@@ -12,6 +12,8 @@ pub const WS_CLOSE_NORMAL: u16 = 1000
 pub const WS_CLOSE_PROTOCOL: u16 = 1002
 pub const WS_CLOSE_POLICY: u16 = 1008
 pub const WS_CLOSE_TOO_BIG: u16 = 1009
+/// The arena has a password, and it wasn't given or was wrong.
+pub const CLOSE_LOCKED: u16 = 4001
 pub const WS_CLOSE_TRY_AGAIN: u16 = 1013
 
 const WS_GUID: str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"

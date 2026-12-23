@@ -191,7 +191,7 @@ pub fn World.join(mut w: World, name: str) -> Option<u32> {
     w.unseat(i, false)
     let lives = w.souls[i].lives
     w.souls[i] = Soul { player: true, lives }
-    w.names[i] = tidy(name)
+    w.names[i] = decent(name)
     w.names_rev = w.names_rev.wrapping_add(1)
     w.rise(i)
     .Some(i.to_u32())
@@ -217,6 +217,12 @@ pub fn tidy(name: str) -> str {
     let s = out.to_str() ?? ""
     let short: view str = s.trim()
     if short.len() == 0 { "Nameless" } else { "$short" }
+}
+
+/// A name fit to be shouted across the arena.
+pub fn decent(name: str) -> str {
+    let s = tidy(name)
+    if is_foul(s) { "Nameless" } else { s }
 }
 
 // The tick

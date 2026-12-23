@@ -61,3 +61,19 @@ must('and was told what to do on the way', titles.has('the altar calls') && titl
 for (let t = 0; t < 30 * 20; t++) step(1700000000)
 const words = hear.decode(view.take(65536, (at, n) => view.x.view_words(eyes, at, n)))
 must('then the world begins again, with the god in its Hall', words.includes('the world begins again') && hear.decode(view.take(65536, (at, n) => view.x.view_hall(eyes, at, n))).includes('Luis') && /^rank\tBeast$/m.test(words))
+
+// A room with a password and three places, one of them its host's.
+const pit = solo.lend(new Uint8Array(), (at, n) => solo.x.solo_open(6n, 200, at, n)), to = (s, bytes) => solo.lend(new Uint8Array(bytes), (at, n) => solo.x.solo_guest(pit, s, at, n))
+solo.lend(say.encode('pit'), (at, n) => solo.lend(say.encode('key'), (at2, n2) => solo.x.solo_let(pit, at, n, at2, n2, 3)))
+solo.lend(new Uint8Array([1, 65]), (at, n) => solo.x.solo_hear(pit, at, n))
+const key = [6, ...say.encode('key')], [g1, g2, g3] = [1, 2, 3].map(() => solo.x.solo_enter(pit))
+must('a room asks for its password', to(g1, [1, 66]) === 1 && to(g1, [6, 1]) === 1 && to(g1, key) === 0 && to(g1, [1, 66]) === 0)
+must('and is full when it is full', to(g2, key) === 0 && to(g2, [3, 67]) === 0 && to(g3, key) === 0 && to(g3, [1, 68]) === 2)
+let told = 0
+for (let t = 0; t < 60; t++) if (solo.x.solo_step(pit, 0n)) told += solo.x.solo_tell(pit, g1) > 100
+must('its guests are told as often as its host', told === 30)
+to(g1, [8, 2, 0]); const nobody = solo.x.solo_thrown(pit)
+solo.lend(new Uint8Array([8, 1, 0]), (at, n) => solo.x.solo_hear(pit, at, n))
+must('only the host throws people out', nobody === 0 && solo.x.solo_thrown(pit) === g1 + 1 && solo.x.solo_thrown(pit) === 0)
+solo.x.solo_gone(pit, g1)
+must('which makes room for the next', to(g3, [1, 68]) === 0)

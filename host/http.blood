@@ -233,9 +233,9 @@ pub fn content_type_of(path: str) -> str {
     else { "application/octet-stream" }
 }
 
-pub fn arena_json(name: str, souls: u64, players: u64, most: u64) -> str {
+pub fn arena_json(name: str, souls: u64, players: u64, most: u64, locked: bool, rooms: bool) -> str {
     let qname = std.json.encode(name)
-    "{\"name\":$qname,\"souls\":$souls,\"players\":$players,\"most\":$most,\"version\":${royale.hell.VERSION}}"
+    "{\"name\":$qname,\"souls\":$souls,\"players\":$players,\"most\":$most,\"locked\":$locked,\"rooms\":$rooms,\"version\":${royale.hell.VERSION}}"
 }
 
 pub fn push_http_response(

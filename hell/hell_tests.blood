@@ -446,3 +446,71 @@ test "nobody bothers a newcomer who bothers nobody" {
     ann.player = false
     assert !brute.overlooks(ann, 6)
 }
+
+test "foul words are starred out however they are dressed, and honest ones are left alone" {
+    for s in ["fuck", "FUUUCK", "f.u.c.k", "f u c k", "5h1t", "sh!t", "BigDick", "you bitches", "a55hole", "xXfuckerXx"] { assert is_foul(s) }
+    for s in ["as", "ass-assin of Hell"[4..17].trim().clone(), "Scunthorpe", "class", "assassin", "bass", "Dickens", "document", "grape", "455", "4 5 5", "hello!", "blood", "damn you to hell", "I a m", "cockatrice", "title", "Nameless"] { assert !is_foul(s) }
+    assert clean("oh shit, run") == "oh ****, run"
+    assert clean("f u c k off") == "* * * * off"
+    assert clean("tout à fait, fuck ça") == "tout à fait, **** ça"
+    assert decent("Fuck You") == "Nameless" && decent("  Luis ") == "Luis"
+}
+
+test "what is said is one line that harms nothing around it" {
+    assert spoken("a\nb\tc\u{202e}d\u{200b}", 200) == "abcd"
+    assert spoken("ñandú 血 🔥", 200) == "ñandú 血 🔥"
+    // Never cut through a letter.
+    assert spoken("血血血", 7) == "血血"
+    assert spoken("   ", 200) == ""
+}
+
+test "a password keeps the door, and only whoever knows it gets in" {
+    let r = Room.new("pit", "let me in", "")
+    assert r.door([P_JOIN, 65], false) == .Locked && r.door([P_WATCH], false) == .Locked
+    let key: Vec<u8> = [P_KEY]
+    for b in std.bytes.of_str("let me in") { key.push(b) }
+    assert r.door(key.view_of(), false) == .Known && r.door([P_JOIN, 65], true) == .In
+    key.push(33)
+    assert r.door(key.view_of(), false) == .Locked && r.door([P_KEY], false) == .Locked
+    assert r.door([P_WANT, 1], true) == .Nonsense && r.door([], true) == .Nonsense
+    let open = Room.new("pit", "", "")
+    assert open.door([P_JOIN, 65], false) == .In && !open.locked()
+}
+
+test "talk reaches everybody once, and nobody can shout for ever" {
+    let r = Room.new("pit", "", "key")
+    let a = r.enter("Ann", 1, false)
+    let b = r.enter("Bob", NOBODY, false)
+    for n in [a, b] { let out = std.bytes.Bytes.new(); r.tell(n, mut out) }
+    assert r.hear(a, [P_SAY, 104, 105])
+    let out = std.bytes.Bytes.new()
+    r.tell(b, mut out)
+    let want: [u8; 12] = [M_CHAT, 8, 0, 0, 0, 0, 3, 65, 110, 110, 104, 105]
+    assert out.len() == 12
+    for k in 0..12u64 { assert out.view_of()[k] == want[k] }
+    out.clear()
+    r.tell(b, mut out)
+    assert out.len() == 0
+    // Four at a breath. The fifth is told off, and nobody else hears it.
+    for _ in 0..20u64 { assert r.hear(a, [P_SAY, 104]) }
+    r.tell(b, mut out)
+    assert out.len() == 3 * 11
+    r.leave(b)
+    assert r.count() == 1
+}
+
+test "only the owner throws people out, and never another owner" {
+    let r = Room.new("pit", "", "key")
+    let a = r.enter("Ann", 1, false)
+    let b = r.enter("Bob", 2, false)
+    assert r.hear(a, [P_THROW, b.to_u8(), 0]) && r.thrown.len() == 0
+    assert !r.hear(a, [P_OWN, 107, 101]) && !r.members[a.to_u64()].owner
+    assert r.hear(a, [P_OWN, 107, 101, 121]) && r.members[a.to_u64()].owner
+    assert r.hear(a, [P_THROW, a.to_u8(), 0]) && r.thrown.len() == 0
+    assert r.hear(a, [P_THROW, 200, 0]) && r.thrown.len() == 0
+    assert r.hear(a, [P_THROW, b.to_u8(), 0]) && r.thrown.len() == 1
+    // No key, no owner.
+    let free = Room.new("pit", "", "")
+    let c = free.enter("Cat", 1, false)
+    assert !free.hear(c, [P_OWN, 0]) && !free.members[c.to_u64()].owner
+}

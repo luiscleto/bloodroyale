@@ -51,6 +51,36 @@ VORR, the Thirst, is our own god. No Warhammer names, symbols or quotes.
 Solo play runs `hell` in a worker of the same page. It speaks the same bytes as a server, so there is one
 client and one protocol.
 
+## Company
+
+`hell/room.blood` is who is in an arena, what they say, the password and the owner. A server and a browser that
+hosts run the same one, so a rule holds in both or in neither. It never touches the world. Its words travel in
+the same frames as the arena's: `M_CHAT` and `M_ROOM`.
+
+- **In:** the first packet is the password (`P_KEY`) if there is one, then a name (`P_JOIN`) or a wish to watch
+  (`P_WATCH`). One try every three seconds from one address.
+- **Talk:** a line every second and a half each, with four to spare, and eight a second for the whole room, because a line
+  costs as many copies as there are people. `hell/manners.blood` is the filter. Nothing is kept.
+- **Owner:** in a room, whoever hosts it. On a server, whoever says the key.
+- **Big company** (more than 32) isn't told of comings and goings, and only the owner gets the list of names.
+
+## Rooms
+
+A server is also a meeting place (`host/rooms.blood`, `docs/rooms.js`). Lines of text go over `/rooms`:
+
+| who | says | |
+|---|---|---|
+| host | `open` secret, name, most, souls, locked, listed, version | gets `room` and its code |
+| host | `now` players; `bar` guest | keeps the list true; keeps somebody out |
+| guest | `knock` code | gets `room` name, locked, version; the host gets `knock` and a number |
+| both | `word` | passed to the other one unread: what WebRTC needs to connect them |
+
+Then the two talk directly, over one ordered, reliable data channel that carries the same packets and frames as a
+WebSocket. The meeting place can go away without ending a game. A code is a hash of a secret only the host has, so the host can
+take it back after a broken line and nobody else can. The password never reaches the meeting place: the host checks it.
+
+There is no relay for networks that refuse direct connections, because a relay would carry the whole game.
+
 ## The contract between `hell` and whoever runs it
 
 ```blood
@@ -62,6 +92,9 @@ World.listen(mut w, mut v: Viewer, packet: [u8])     // one frame from a player 
 Viewer.new(id: u32) -> Viewer                        // what one connection has been told. NOBODY only watches
 World.tell(w, mut v: Viewer, mut out: std.bytes.Bytes)   // appends one frame. `w` is only read, so
                                                      // different viewers can be told in parallel
+Room.door(r, packet, known: bool) -> Door            // may they come in?
+Room.hear(mut r, member, packet) -> bool             // talk and the owner's words. False: they should go
+Room.tell(mut r, member, mut out)                    // appends what they haven't heard, after World.tell
 World.ascent(mut w) -> Option<Ascent>                // once, when a player becomes a god
 Hall.decode(text: str) -> Hall; Hall.encode(h) -> str; Hall.add(mut h, a: Ascent, when: u64)
 World.show_hall(mut w, h: Hall)                      // the Hall new players are sent

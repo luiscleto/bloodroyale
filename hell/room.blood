@@ -1,0 +1,213 @@
+/// The company in an arena: who is here, what they say, and who may throw whom out. A server and a browser
+/// that lets friends in run the same one. Nothing said is kept.
+namespace royale.hell
+
+/// Bytes a line may have.
+pub const LINE: u64 = 200
+/// A crowd bigger than this isn't told of every coming and going.
+pub const COMPANY: u64 = 32
+/// Lines the whole room may say in a second, so that a thousand players can't fill everybody's line.
+const VOICES: f32 = 8.0
+
+/// Whoever spoke, when it was the arena itself.
+pub const NO_MEMBER: u32 = 65535
+
+pub struct Member {
+    pub here: bool = false
+    pub name: str = ""
+    pub owner: bool = false
+    /// The soul they play, or NOBODY while they only watch.
+    pub soul: u32 = 4294967295
+    /// Words they haven't been sent yet.
+    owed: std.bytes.Bytes = std.bytes.Bytes.new()
+    breath: f32 = 4.0
+    breathed: f32 = 0.0
+    thrown: bool = false
+    told: u32 = 0
+    told_at: f32 = -10.0
+}
+
+pub struct Room {
+    pub name: str
+    password: str
+    /// Whoever knows it owns the room. Nobody does while it is empty.
+    owner_key: str
+    pub members: Vec<Member>
+    /// Goes up when the company changes.
+    rev: u32
+    /// Seconds since the room opened.
+    clock: f32
+    breath: f32
+    /// Whom the owner threw out, for whoever holds the connections to see to.
+    pub thrown: Vec<u32>
+}
+
+@derive(Copy, Eq)
+pub enum Door {
+    /// Come in: the packet is a name, or a wish to watch.
+    In
+    /// The password was right. The next packet says who it is.
+    Known
+    /// There is a password, and this isn't it, or none was given.
+    Locked
+    Nonsense
+}
+
+pub fn Room.new(name: str, password: str, owner_key: str) -> Room {
+    Room { name: name.clone(), password: password.clone(), owner_key: owner_key.clone(), members: [], rev: 1, clock: 0.0, breath: VOICES, thrown: [] }
+}
+
+pub fn Room.locked(r: Room) -> bool { r.password.len() > 0 }
+
+priv fn same(a: str, b: str) -> bool {
+    let x = std.bytes.of_str(a)
+    let y = std.bytes.of_str(b)
+    std.crypto.ct_eq(x.view_of(), y.view_of())
+}
+
+/// What to do with a packet from somebody who isn't in yet. `known` once they gave the password.
+pub fn Room.door(r: Room, packet: [u8], known: bool) -> Door {
+    if packet.len() == 0 || packet.len() > LINE { return Door.Nonsense }
+    if packet[0] == P_KEY {
+        let key = std.bytes.to_str(packet[1..packet.len()]) ?? ""
+        return if !r.locked() || same(key, r.password) { Door.Known } else { Door.Locked }
+    }
+    if packet[0] != P_JOIN && packet[0] != P_WATCH { return Door.Nonsense }
+    if r.locked() && !known { Door.Locked } else { Door.In }
+}
+
+/// The name of whoever comes in, to play or to watch.
+pub fn name_in(packet: [u8]) -> str { if packet.len() < 2 { "Nameless" } else { decent(std.bytes.to_str(packet[1..packet.len()]) ?? "") } }
+
+pub fn Room.count(r: Room) -> u64 {
+    let n: u64 = 0
+    for m in r.members { if m.here { n += 1 } }
+    n
+}
+
+pub fn Room.enter(mut r: Room, name: str, soul: u32, owner: bool) -> u32 {
+    let at = r.members.len()
+    for i in 0..r.members.len() { if !r.members[i].here { at = i; break } }
+    if at == r.members.len() { r.members.push(Member {}) }
+    r.members[at] = Member { here: true, name: name.clone(), owner, soul, breathed: r.clock }
+    r.rev = r.rev.wrapping_add(1)
+    r.announce("$name ${if soul == NOBODY { "is watching" } else { "came in" }}", at.to_u32())
+    at.to_u32()
+}
+
+/// Somebody who watched has joined.
+pub fn Room.became(mut r: Room, n: u32, name: str, soul: u32) {
+    let i = n.to_u64()
+    if i >= r.members.len() || !r.members[i].here { return }
+    r.members[i].soul = soul
+    r.members[i].name = name.clone()
+    r.rev = r.rev.wrapping_add(1)
+}
+
+pub fn Room.leave(mut r: Room, n: u32) {
+    let i = n.to_u64()
+    if i >= r.members.len() || !r.members[i].here { return }
+    let line = "${r.members[i].name} ${if r.members[i].thrown { "was thrown out" } else { "left" }}"
+    r.members[i] = Member {}
+    r.rev = r.rev.wrapping_add(1)
+    r.announce(line, n)
+}
+
+/// The arena speaks, in small company. `but` needn't hear it.
+priv fn Room.announce(mut r: Room, line: str, but: u32) {
+    if r.count() > COMPANY { return }
+    for i in 0..r.members.len() { if i.to_u32() != but { r.owe(i, NO_MEMBER, "", line) } }
+}
+
+priv fn Room.owe(mut r: Room, to: u64, from: u32, name: str, line: str) {
+    if !r.members[to].here { return }
+    // Somebody who isn't listening doesn't hear about it later.
+    if r.members[to].owed.len() > 8192 { return }
+    let long = 3 + name.len() + line.len()
+    r.members[to].owed.push_byte(M_CHAT)
+    r.members[to].owed.push_u24_le(long.to_u32())
+    r.members[to].owed.push_u16_le(from.to_u16())
+    r.members[to].owed.push_byte(name.len().to_u8())
+    r.members[to].owed.push_str(name)
+    r.members[to].owed.push_str(line)
+}
+
+pub fn Room.step(mut r: Room, dt: f32) {
+    r.clock += dt
+    r.breath = std.f32.min(r.breath + dt * VOICES, VOICES)
+}
+
+/// Whether a packet is for the room, and not for the arena.
+pub fn is_for_room(packet: [u8]) -> bool { packet.len() > 0 && (packet[0] == P_SAY || packet[0] == P_THROW || packet[0] == P_OWN) }
+
+/// Something from somebody who is in. False if they should go: they guessed at the owner's key.
+pub fn Room.hear(mut r: Room, n: u32, packet: [u8]) -> bool {
+    let i = n.to_u64()
+    if i >= r.members.len() || !r.members[i].here || packet.len() < 2 { return true }
+    match packet[0] {
+        P_SAY => {
+            let line = spoken(std.bytes.to_str(packet[1..packet.len()]) ?? "", LINE)
+            if line.len() == 0 { return true }
+            // A line every second and a half, with four to spare.
+            r.members[i].breath = std.f32.min(r.members[i].breath + (r.clock - r.members[i].breathed) / 1.5, 4.0)
+            r.members[i].breathed = r.clock
+            if r.members[i].breath < 1.0 || r.breath < 1.0 { r.owe(i, NO_MEMBER, "", "Too much shouting. Wait a moment."); return true }
+            r.members[i].breath -= 1.0
+            r.breath -= 1.0
+            let name = r.members[i].name.clone()
+            for k in 0..r.members.len() { r.owe(k, n, name, line) }
+        }
+        P_OWN => {
+            let key = std.bytes.to_str(packet[1..packet.len()]) ?? ""
+            if r.owner_key.len() == 0 || !same(key, r.owner_key) { return false }
+            r.members[i].owner = true
+            r.rev = r.rev.wrapping_add(1)
+            r.owe(i, NO_MEMBER, "", "This arena is yours. Throw people out from the menu.")
+        }
+        P_THROW => {
+            if !r.members[i].owner || packet.len() != 3 { return true }
+            let who = u16_at(packet, 1).to_u64()
+            if who >= r.members.len() || !r.members[who].here || r.members[who].owner { return true }
+            r.members[who].thrown = true
+            r.thrown.push(who.to_u32())
+        }
+        _ => ()
+    }
+    true
+}
+
+/// Appends what a member hasn't heard yet.
+pub fn Room.tell(mut r: Room, n: u32, mut out: std.bytes.Bytes) {
+    let i = n.to_u64()
+    if i >= r.members.len() || !r.members[i].here { return }
+    if r.members[i].owed.len() > 0 {
+        out.push_bytes(r.members[i].owed.view_of())
+        r.members[i].owed.clear()
+    }
+    // Comings and goings are told once a second at most.
+    if r.members[i].told == r.rev || r.clock - r.members[i].told_at < 1.0 { return }
+    r.members[i].told = r.rev
+    r.members[i].told_at = r.clock
+    let mine = r.members[i].owner
+    let count = r.count()
+    let b = std.bytes.Bytes.new()
+    b.push_byte((if mine { 1u8 } else { 0u8 }) | (if r.locked() { 2u8 } else { 0u8 }))
+    b.push_u16_le(count.to_u16())
+    let short = std.text.floor_char_boundary(r.name, std.num.min(r.name.len(), 60))
+    b.push_byte(short.to_u8())
+    b.push_str(r.name[0..short])
+    // The owner sees everybody. Others only in small company: a list for a thousand is long.
+    if mine || count <= COMPANY {
+        for k in 0..r.members.len() {
+            let m = r.members[k]
+            if !m.here { continue }
+            b.push_u16_le(k.to_u16())
+            b.push_byte((if m.owner { 1u8 } else { 0u8 }) | (if k == i { 2u8 } else { 0u8 }) | (if m.soul == NOBODY { 4u8 } else { 0u8 }))
+            b.push_byte(m.name.len().to_u8())
+            b.push_str(m.name)
+        }
+    }
+    out.push_byte(M_ROOM)
+    out.push_u24_le(b.len().to_u32())
+    out.push_bytes(b.view_of())
+}

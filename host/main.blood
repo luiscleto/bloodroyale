@@ -20,6 +20,12 @@ pub struct Config {
     /// The most to send, in megabits a second. 0 for no limit.
     pub upload: u64 = 0
     pub name: str = "Blood Royale"
+    /// Whoever joins must know it. Empty for an open arena.
+    pub password: str = ""
+    /// Whoever knows it may throw people out. Empty to have one made up.
+    pub owner: str = ""
+    /// How many rooms in other people's browsers to introduce people to. 0 for none.
+    pub rooms: u64 = 200
 }
 
 @derive(Copy, Eq)
@@ -28,9 +34,26 @@ priv enum Phase {
     Http
     Hello
     Joined
+    /// Here to find somebody else's room, or to offer one.
+    Meet
+}
+
+@derive(Copy, Eq)
+priv enum Party {
+    Nobody
+    Host
+    Guest { host: u32 }
 }
 
 priv struct Conn {
+    /// Never the same twice, unlike the slot.
+    serial: u32 = 0
+    /// Their number in the room.
+    member: Option<u32> = .None
+    /// They gave the password.
+    known: bool = false
+    party: Party = Party.Nobody
+    words: u32 = 0
     phase: Phase = Phase.Free
     peer_bits: u32 = 0
     addr: str = ""
@@ -53,6 +76,8 @@ priv struct Conn {
 priv struct TellJob {
     slot: u64
     viewer: royale.hell.Viewer
+    /// What the room says, to go after what the arena does.
+    talk: std.bytes.Bytes
     frame: std.bytes.Bytes
 }
 
@@ -85,6 +110,9 @@ priv fn parse_u64_opt(val: str) -> Option<u64> {
 
 pub fn parse_config() -> Config needs { std.sys.Env } {
     let cfg = Config {}
+    // Other people on the machine can read a command line, but not this.
+    cfg.password = std.sys.Env.var("ROYALE_PASSWORD") ?? ""
+    cfg.owner = std.sys.Env.var("ROYALE_OWNER") ?? ""
     let i: u64 = 0
     while i < 256u64 {
         let .Some(arg) = std.sys.Env.arg(i) else { break }
@@ -108,6 +136,12 @@ pub fn parse_config() -> Config needs { std.sys.Env } {
             if val.len() > 0u64 { cfg.hall_path = move val }
         } else if key == "--name" {
             if val.len() > 0u64 { cfg.name = move val }
+        } else if key == "--password" {
+            cfg.password = move val
+        } else if key == "--owner" {
+            cfg.owner = move val
+        } else if key == "--rooms" {
+            if parse_u64_opt(val) is .Some(v) { cfg.rooms = std.num.min(v, 2000u64) }
         }
         i += step
     }
@@ -140,6 +174,15 @@ priv fn random_seed() -> u64 needs { std.sys.Random, std.sys.Clock } {
     }
     let mixed = std.rand.splitmix_mix(raw)
     if mixed == 0u64 { 666u64 } else { mixed }
+}
+
+/// A key for the owner of an arena who didn't bring one.
+priv fn make_key() -> str needs { std.sys.Random, std.sys.Clock } {
+    let glyphs = "abcdefghijkmnpqrstuvwxyz23456789"
+    let out = std.bytes.Bytes.new()
+    let .Ok(raw) = (try std.sys.Random.bytes(12)) else { return "" }
+    for b in raw { out.push_byte(glyphs.byte(b.to_u64() & 31)) }
+    out.to_str() ?? ""
 }
 
 priv fn load_hall(path: str) -> royale.hell.Hall needs { std.sys.Fs, std.sys.Stdio } {
@@ -256,6 +299,79 @@ priv fn flush_conn(
     true
 }
 
+priv fn say(mut tx: std.bytes.Bytes, line: str) {
+    let b = std.bytes.of_str(line)
+    ws_encode_frame(mut tx, true, WS_OP_TEXT, b.view_of(), .None)
+}
+
+priv fn slot_of(conns: Vec<Conn>, serial: u32) -> Option<u64> {
+    for k in 0..conns.len() { if conns[k].serial == serial && conns[k].phase is Phase.Meet && !conns[k].closing { return .Some(k) } }
+    .None
+}
+
+/// Sends a connection away with a reason its page can show.
+priv fn dismiss(mut c: Conn, code: u16, why: str) {
+    ws_encode_close(mut c.tx, code, why)
+    c.closing = true
+}
+
+/// One line from somebody at the meeting place. False if the connection must drop.
+priv fn handle_meet(slot: u64, now: u64, line: str, mut conns: Vec<Conn>, mut rooms: Rooms, mut limits: Limits) -> bool {
+    let f = line.split("\t")
+    let serial = conns[slot].serial
+    let party = conns[slot].party
+    match party {
+        .Nobody => {
+            if f[0] == "open" && f.len() == 8 {
+                match rooms.open(f[1], f[2], number(f[3]), number(f[4]), number(f[7]), f[5] == "1", f[6] == "1", serial, conns[slot].addr) {
+                    .Ok(code) => {
+                        conns[slot].party = Party.Host
+                        say(mut conns[slot].tx, "room\t$code")
+                    }
+                    .Err(why) => dismiss(mut conns[slot], WS_CLOSE_TRY_AGAIN, why)
+                }
+                return true
+            }
+            if f[0] == "knock" && f.len() == 2 {
+                if !limits.try_join_addr(conns[slot].addr, now) { dismiss(mut conns[slot], WS_CLOSE_TRY_AGAIN, "Wait three seconds."); return true }
+                let .Some(i) = rooms.find(f[1]) else { dismiss(mut conns[slot], WS_CLOSE_TRY_AGAIN, "There is no such room. Perhaps it has closed."); return true }
+                let l = rooms.list[i]
+                if rooms.barred(l.code, conns[slot].addr, now) { dismiss(mut conns[slot], WS_CLOSE_TRY_AGAIN, "You were thrown out of there. Come back later."); return true }
+                let .Some(k) = slot_of(conns, l.host) else { dismiss(mut conns[slot], WS_CLOSE_TRY_AGAIN, "There is no such room. Perhaps it has closed."); return true }
+                conns[slot].party = Party.Guest { host: l.host }
+                say(mut conns[slot].tx, "room\t${l.name}\t${if l.locked { "1" } else { "0" }}\t${l.version}")
+                say(mut conns[k].tx, "knock\t$serial")
+                rooms.knock(i, serial, conns[slot].addr)
+                rooms.stirred = true
+                return true
+            }
+            false
+        }
+        .Host => {
+            let .Some(i) = rooms.of_host(serial) else { return false }
+            if f[0] == "now" && f.len() == 2 { rooms.list[i].players = std.num.clamp(number(f[1]), 1, 1000); return true }
+            if f.len() < 2 { return false }
+            let to = std.num.min(number(f[1]), 4294967295).to_u32()
+            if f[0] == "bar" { rooms.bar(i, to, now); return true }
+            let guest: Option<u64> = .None
+            for k in 0..conns.len() { if conns[k].serial == to && conns[k].party == (Party.Guest { host: serial }) { guest = .Some(k) } }
+            // They may have gone in the meantime.
+            let .Some(k) = guest else { return true }
+            if f[0] != "word" || f.len() != 3 { return false }
+            if conns[k].closing { return true }
+            say(mut conns[k].tx, "word\t${f[2]}")
+            rooms.stirred = true
+            true
+        }
+        .Guest { host } => {
+            conns[slot].words += 1
+            if f[0] != "word" || f.len() != 2 || conns[slot].words > MAX_GUEST_WORDS { return false }
+            if slot_of(conns, host) is .Some(k) { say(mut conns[k].tx, "word\t$serial\t${f[1]}"); rooms.stirred = true }
+            true
+        }
+    }
+}
+
 priv fn close_conn(
     slot: u64,
     mut fds: Vec<Option<std.os.Fd>>,
@@ -263,6 +379,8 @@ priv fn close_conn(
     mut free: Vec<u32>,
     mut poller: std.sys.Poller,
     mut world: royale.hell.World,
+    mut room: royale.hell.Room,
+    mut rooms: Rooms,
     mut limits: Limits,
     mut joined: u64,
 ) needs { std.sys.Net, std.sys.Poll } {
@@ -270,6 +388,7 @@ priv fn close_conn(
     let prev_v = std.mem.replace(mut conns[slot].viewer, .None)
     if move prev_v is .Some(v) {
         world.leave(v.id)
+        if conns[slot].member is .Some(n) { room.leave(n) }
         limits.release_seat(conns[slot].addr)
         if joined > 0u64 { joined -= 1u64 }
     }
@@ -289,6 +408,27 @@ priv fn close_conn(
     if conns[slot].rx.cap() > 0u64 { conns[slot].rx = std.bytes.Bytes.new() }
     if conns[slot].tx.cap() > 0u64 { conns[slot].tx = std.bytes.Bytes.new() }
     if conns[slot].frag.cap() > 0u64 { conns[slot].frag = std.bytes.Bytes.new() }
+    let serial = conns[slot].serial
+    match conns[slot].party {
+        .Nobody => ()
+        .Host => {
+            rooms.close(serial)
+            for k in 0..conns.len() {
+                if conns[k].party == (Party.Guest { host: serial }) && !conns[k].closing {
+                    ws_encode_close(mut conns[k].tx, WS_CLOSE_TRY_AGAIN, "That room is closed.")
+                    conns[k].closing = true
+                    rooms.stirred = true
+                }
+            }
+        }
+        .Guest { host } => {
+            if slot_of(conns, host) is .Some(k) { say(mut conns[k].tx, "gone\t$serial"); rooms.stirred = true }
+        }
+    }
+    conns[slot].party = Party.Nobody
+    conns[slot].member = .None
+    conns[slot].known = false
+    conns[slot].words = 0
     conns[slot].addr = ""
     conns[slot].tx_off = 0u64
     conns[slot].want_write = false
@@ -326,6 +466,7 @@ priv fn handle_http(
     souls_count: u64,
     joined: u64,
     mut conns: Vec<Conn>,
+    mut rooms: Rooms,
     mut limits: Limits,
 ) needs { std.sys.Fs } {
     let rx_view = conns[slot].rx.view_of()
@@ -370,7 +511,8 @@ priv fn handle_http(
     }
 
     let path = target_path(req.target)
-    if path == "/arena" {
+    let meets = path == "/rooms" && cfg.rooms > 0
+    if path == "/arena" || meets {
         if req.method is HttpMethod.Head {
             push_http_empty(mut conns[slot].tx, "405 Method Not Allowed", "Allow: GET\r\n")
             conns[slot].closing = true
@@ -382,12 +524,12 @@ priv fn handle_http(
             return
         }
         push_ws_upgrade(mut conns[slot].tx, key)
-        if joined >= cfg.max_players {
+        if !meets && joined >= cfg.max_players {
             ws_encode_close(mut conns[slot].tx, WS_CLOSE_TRY_AGAIN, "The arena is full.")
             conns[slot].closing = true
             return
         }
-        conns[slot].phase = Phase.Hello
+        conns[slot].phase = if meets { Phase.Meet } else { Phase.Hello }
         conns[slot].opened_ns = now
         conns[slot].last_rx_ns = now
         conns[slot].ping_sent_ns = 0u64
@@ -396,12 +538,27 @@ priv fn handle_http(
 
     let head_only = req.method is HttpMethod.Head
     if path == "/arena.json" {
-        let body = arena_json(cfg.name, souls_count, joined, cfg.max_players)
+        let body = arena_json(cfg.name, souls_count, joined, cfg.max_players, cfg.password.len() > 0, cfg.rooms > 0)
         let bytes = std.bytes.of_str(body)
         push_http_response(
             mut conns[slot].tx,
             "200 OK",
             "application/json; charset=utf-8",
+            "Access-Control-Allow-Origin: *\r\n",
+            bytes.view_of(),
+            head_only,
+        )
+        conns[slot].closing = true
+        return
+    }
+
+    if cfg.rooms > 0 && (path == "/rooms.json" || path == "/announce") {
+        let ok = path == "/rooms.json" || (query_of(req.target, "at") is .Some(at) && rooms.announce(at, conns[slot].addr, now))
+        let bytes = std.bytes.of_str(if path == "/rooms.json" { rooms.json() } else if ok { "listed for three minutes\n" } else { "not listed\n" })
+        push_http_response(
+            mut conns[slot].tx,
+            if ok { "200 OK" } else { "400 Bad Request" },
+            if path == "/rooms.json" { "application/json; charset=utf-8" } else { "text/plain; charset=utf-8" },
             "Access-Control-Allow-Origin: *\r\n",
             bytes.view_of(),
             head_only,
@@ -425,13 +582,17 @@ priv fn handle_ws(
     cfg: Config,
     mut conns: Vec<Conn>,
     mut world: royale.hell.World,
+    mut room: royale.hell.Room,
+    mut rooms: Rooms,
     purse: Purse,
     mut limits: Limits,
     mut joined: u64,
 ) -> bool {
+    let meets = conns[slot].phase is Phase.Meet
+    let longest = if meets { MAX_MEET_FRAME } else { MAX_CLIENT_FRAME }
     loop {
         if conns[slot].closing || conns[slot].rx.len() == 0u64 { break }
-        let dec = ws_decode_frame(conns[slot].rx.view_of(), MAX_CLIENT_FRAME, true)
+        let dec = ws_decode_frame(conns[slot].rx.view_of(), longest, true)
         match move dec {
             .Incomplete => break
             .TooLarge { .. } | .Malformed => return false
@@ -455,7 +616,7 @@ priv fn handle_ws(
                 let msg = std.bytes.Bytes.new()
                 if frame.opcode == WS_OP_CONT {
                     if conns[slot].frag_op == 0u8 { return false }
-                    if conns[slot].frag.len() + frame.payload.len() > MAX_CLIENT_FRAME { return false }
+                    if conns[slot].frag.len() + frame.payload.len() > longest { return false }
                     conns[slot].frag.push_bytes(frame.payload.view_of())
                     if !frame.fin { continue }
                     conns[slot].frag_op = 0u8
@@ -470,16 +631,28 @@ priv fn handle_ws(
                     msg = move frame.payload
                 }
 
-                if conns[slot].phase is Phase.Hello {
+                if meets {
+                    if !handle_meet(slot, now, msg.to_str() ?? "", mut conns, mut rooms, mut limits) { return false }
+                } else if conns[slot].phase is Phase.Hello {
                     // Watching costs as much of the line as playing does, so both take a seat.
-                    let watches = msg.len() == 1 && msg.view_of()[0] == royale.hell.P_WATCH
-                    let name = royale.hell.hello_of(msg.view_of())
-                    if !watches && name is .None { return false }
-                    if !limits.try_join_addr(conns[slot].addr, now) {
-                        ws_encode_close(mut conns[slot].tx, WS_CLOSE_TRY_AGAIN, "Wait three seconds.")
-                        conns[slot].closing = true
+                    let packet: [u8] = msg.view_of()
+                    let door = room.door(packet, conns[slot].known)
+                    if door == .Nonsense { return false }
+                    if limits.is_barred(conns[slot].addr, now) {
+                        dismiss(mut conns[slot], WS_CLOSE_TRY_AGAIN, "You were thrown out. Come back later.")
                         break
                     }
+                    // Whoever guesses at the password waits as long as whoever joins again and again.
+                    if !conns[slot].known && !limits.try_join_addr(conns[slot].addr, now) {
+                        dismiss(mut conns[slot], WS_CLOSE_TRY_AGAIN, "Wait three seconds.")
+                        break
+                    }
+                    if door == .Locked {
+                        dismiss(mut conns[slot], CLOSE_LOCKED, if packet[0] == royale.hell.P_KEY { "That is not the password." } else { "This arena has a password." })
+                        break
+                    }
+                    if door == .Known { conns[slot].known = true; continue }
+                    let name = royale.hell.name_in(packet)
                     if joined >= cfg.max_players || !purse.has_room(joined) {
                         ws_encode_close(mut conns[slot].tx, WS_CLOSE_TRY_AGAIN, "The arena is full.")
                         conns[slot].closing = true
@@ -490,7 +663,7 @@ priv fn handle_ws(
                         conns[slot].closing = true
                         break
                     }
-                    let id: Option<u32> = if name is .Some(n) { world.join(n) } else { .Some(royale.hell.NOBODY) }
+                    let id: Option<u32> = if packet[0] == royale.hell.P_JOIN { world.join(name) } else { .Some(royale.hell.NOBODY) }
                     let .Some(id) = id else {
                         limits.release_seat(conns[slot].addr)
                         ws_encode_close(mut conns[slot].tx, WS_CLOSE_TRY_AGAIN, "The arena is full.")
@@ -498,12 +671,26 @@ priv fn handle_ws(
                         break
                     }
                     conns[slot].viewer = .Some(royale.hell.Viewer.new(id))
+                    conns[slot].member = .Some(room.enter(name, id, false))
                     conns[slot].phase = Phase.Joined
                     joined += 1u64
                 } else if conns[slot].phase is Phase.Joined {
+                    let packet: [u8] = msg.view_of()
+                    let .Some(n) = conns[slot].member else { return false }
+                    if royale.hell.is_for_room(packet) {
+                        if !room.hear(n, packet) {
+                            // Guesses at the owner's key are as slow as guesses at the password.
+                            limits.bar(conns[slot].addr, now + JOIN_COOLDOWN_NS)
+                            dismiss(mut conns[slot], WS_CLOSE_TRY_AGAIN, "That is not the owner's key.")
+                            break
+                        }
+                        continue
+                    }
                     let held = std.mem.replace(mut conns[slot].viewer, .None)
                     if move held is .Some(v) {
-                        world.listen(mut v, msg.view_of())
+                        let before = v.id
+                        world.listen(mut v, packet)
+                        if v.id != before { room.became(n, royale.hell.name_in(packet), v.id) }
                         conns[slot].viewer = .Some(move v)
                     }
                 }
@@ -518,6 +705,7 @@ priv fn handle_ws(
 
 priv fn tell_all(
     world: royale.hell.World,
+    mut room: royale.hell.Room,
     now: u64,
     mut fds: Vec<Option<std.os.Fd>>,
     mut conns: Vec<Conn>,
@@ -542,8 +730,11 @@ priv fn tell_all(
         if move opt is .Some(v) {
             v.budget = share
             promised += share.to_i64()
+            let talk = std.bytes.Bytes.new()
+            if conns[slot].member is .Some(n) { room.tell(n, mut talk) }
             jobs.push(TellJob {
                 slot
+                talk: move talk
                 viewer: move v
                 frame: std.bytes.Bytes.new()
             })
@@ -558,6 +749,7 @@ priv fn tell_all(
         for job in mut chunk {
             payload.clear()
             world.tell(mut job.viewer, mut payload)
+            payload.push_bytes(job.talk.view_of())
             ws_encode_frame(mut job.frame, true, WS_OP_BINARY, payload.view_of(), .None)
         }
     })
@@ -585,6 +777,8 @@ priv fn sweep_connections(
     mut free: Vec<u32>,
     mut poller: std.sys.Poller,
     mut world: royale.hell.World,
+    mut room: royale.hell.Room,
+    mut rooms: Rooms,
     mut limits: Limits,
     mut joined: u64,
     mut stats: Stats,
@@ -593,25 +787,26 @@ priv fn sweep_connections(
         let ph = conns[slot].phase
         if ph is Phase.Free { continue }
         if conns[slot].closing && !conns[slot].want_write {
-            close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut limits, mut joined)
+            close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined)
             continue
         }
         if conns[slot].unsent_since_ns > 0u64 && now >= conns[slot].unsent_since_ns &&
             now - conns[slot].unsent_since_ns > UNSENT_TIMEOUT_NS
         {
-            close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut limits, mut joined)
+            close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined)
             continue
         }
-        if (ph is Phase.Http || ph is Phase.Hello) && now >= conns[slot].opened_ns &&
-            now - conns[slot].opened_ns > HELLO_TIMEOUT_NS
+        let patience = match conns[slot].party { .Guest { .. } => GUEST_TIMEOUT_NS, _ => HELLO_TIMEOUT_NS }
+        let waits = ph is Phase.Http || ph is Phase.Hello || (ph is Phase.Meet && conns[slot].party != Party.Host)
+        if waits && now >= conns[slot].opened_ns && now - conns[slot].opened_ns > patience
         {
-            close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut limits, mut joined)
+            close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined)
             continue
         }
-        if ph is Phase.Joined {
+        if ph is Phase.Joined || (ph is Phase.Meet && conns[slot].party == Party.Host) {
             if conns[slot].ping_sent_ns > 0u64 {
                 if now >= conns[slot].ping_sent_ns && now - conns[slot].ping_sent_ns >= DEAD_TIMEOUT_NS {
-                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut limits, mut joined)
+                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined)
                     continue
                 }
             } else if now >= conns[slot].last_rx_ns && now - conns[slot].last_rx_ns >= PING_IDLE_NS {
@@ -619,12 +814,13 @@ priv fn sweep_connections(
                 ws_encode_frame(mut conns[slot].tx, true, WS_OP_PING, empty, .None)
                 conns[slot].ping_sent_ns = now
                 if !flush_conn(slot, now, mut fds, mut conns, mut poller, mut stats) {
-                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut limits, mut joined)
+                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined)
                 }
             }
         }
     }
     limits.prune_joins(now)
+    rooms.prune(now)
 }
 
 priv fn format_ms2(ns: u64) -> str {
@@ -661,6 +857,7 @@ priv fn accept_batch(
     mut free: Vec<u32>,
     mut poller: std.sys.Poller,
     mut limits: Limits,
+    mut serial: u32,
 ) -> bool needs { std.sys.Net, std.sys.Poll, std.os.Libc } {
     let accepted: u64 = 0
     let retries: u64 = 0
@@ -695,6 +892,7 @@ priv fn accept_batch(
             addr_counted = true
         }
 
+        serial = serial.wrapping_add(1)
         let slot = match (try free.pop()) {
             .Ok(raw_idx) => {
                 let idx = raw_idx.to_u64()
@@ -717,12 +915,14 @@ priv fn accept_batch(
                 conns[idx].rate = FrameRate {}
                 conns[idx].frag_op = 0u8
                 conns[idx].viewer = .None
+                conns[idx].serial = serial
                 idx
             }
             .Err(_) => {
                 let idx = fds.len_linear()
                 fds.push_linear(.Some(move cfd))
                 conns.push(Conn {
+                    serial
                     phase: Phase.Http
                     peer_bits
                     addr: move addr
@@ -827,10 +1027,15 @@ priv fn run_server(cfg: Config)
     // The war is under way before anybody arrives.
     for _ in 0..1500u64 { world.step() }
 
-    let limits = Limits.new(cfg.max_players) catch {
+    let room = royale.hell.Room.new(cfg.name, cfg.password, cfg.owner)
+    let rooms = Rooms.new(cfg.rooms)
+    // Not from 0: hosts who come back after a restart remember their guests by it.
+    let serial = (random_seed() & 4294967295).to_u32()
+    // A room takes its host's connection, and a guest or two on the way in.
+    let limits = Limits.new(cfg.max_players + cfg.rooms * 3) catch {
         std.sys.IoError { .. } => Limits.with_key(
             std.crypto.SipKey.from_bytes([1u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]),
-            cfg.max_players,
+            cfg.max_players + cfg.rooms * 3,
         )
     }
     let docs_root = std.sys.Fs.resolve(cfg.docs_dir) ?? ""
@@ -848,9 +1053,11 @@ priv fn run_server(cfg: Config)
     let stats = Stats { since_ns: start_ns }
     let purse = Purse.new(cfg.upload, start_ns)
     let running = true
+    let ev_last = start_ns
     let more_accept = false
 
     println("http://${bind_ip.text()}:$bound_port/")
+    println("owner's key: ${cfg.owner} (say /owner ${cfg.owner} in the arena)")
 
     while running {
         let now = std.sys.Clock.now()
@@ -864,6 +1071,7 @@ priv fn run_server(cfg: Config)
             }
             let t0 = std.sys.Clock.now()
             world.step()
+            room.step(royale.hell.TICK)
             if world.ascent() is .Some(a) {
                 let wall = std.sys.Clock.wall().ns
                 let when = if wall > 0i64 { (wall / NS_PER_SEC.to_i64()).to_u64() } else { 0u64 }
@@ -872,9 +1080,9 @@ priv fn run_server(cfg: Config)
                 world.show_hall(hall.clone())
             }
             if world.due() {
-                let drop_slots = tell_all(world, t0, mut fds, mut conns, mut poller, mut stats, mut purse)
+                let drop_slots = tell_all(world, mut room, t0, mut fds, mut conns, mut poller, mut stats, mut purse)
                 for slot in drop_slots {
-                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut limits, mut joined)
+                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined)
                 }
             }
             let dt = std.sys.Clock.now() - t0
@@ -892,7 +1100,7 @@ priv fn run_server(cfg: Config)
         }
 
         if now >= last_housekeep_ns + HOUSEKEEP_NS {
-            sweep_connections(now, mut fds, mut conns, mut free, mut poller, mut world, mut limits, mut joined, mut stats)
+            sweep_connections(now, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined, mut stats)
             last_housekeep_ns = now
         }
         if now >= stats.since_ns + STATS_PERIOD_NS {
@@ -901,10 +1109,30 @@ priv fn run_server(cfg: Config)
 
         if !running { break }
         if more_accept {
-            more_accept = accept_batch(listener, now, mut fds, mut conns, mut free, mut poller, mut limits)
+            more_accept = accept_batch(listener, now, mut fds, mut conns, mut free, mut poller, mut limits, mut serial)
         }
 
-        let wait_ns: u64 = if more_accept {
+        // Whoever the owner threw out.
+        for who in std.mem.replace(mut room.thrown, []) {
+            for k in 0..conns.len() {
+                if conns[k].member != .Some(who) || conns[k].closing { continue }
+                limits.bar(conns[k].addr, ev_last + BAR_NS)
+                dismiss(mut conns[k], WS_CLOSE_TRY_AGAIN, "You were thrown out.")
+                rooms.stirred = true
+            }
+        }
+        // Whatever was said to somebody outside their own turn.
+        if rooms.stirred {
+            rooms.stirred = false
+            for k in 0..conns.len() {
+                if conns[k].phase is Phase.Free || conns[k].want_write || unsent_len(conns[k]) == 0 { continue }
+                if !flush_conn(k, ev_last, mut fds, mut conns, mut poller, mut stats) || (conns[k].closing && !conns[k].want_write) {
+                    close_conn(k, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined)
+                }
+            }
+        }
+
+        let wait_ns: u64 = if more_accept || rooms.stirred {
             0u64
         } else {
             let cur = std.sys.Clock.now()
@@ -916,6 +1144,7 @@ priv fn run_server(cfg: Config)
             .Err(err) => if !is_would_block(err) { eprintln("warning: poll wait failed") }
         }
         let ev_now = std.sys.Clock.now()
+        ev_last = ev_now
 
         for k in 0..events.len() {
             let tok = events[k].token.raw
@@ -929,7 +1158,7 @@ priv fn run_server(cfg: Config)
                 continue
             }
             if tok == LISTEN_TOK {
-                more_accept = accept_batch(listener, ev_now, mut fds, mut conns, mut free, mut poller, mut limits)
+                more_accept = accept_batch(listener, ev_now, mut fds, mut conns, mut free, mut poller, mut limits, mut serial)
                 continue
             }
             let slot = tok
@@ -937,11 +1166,11 @@ priv fn run_server(cfg: Config)
 
             if conns[slot].want_write {
                 if !flush_conn(slot, ev_now, mut fds, mut conns, mut poller, mut stats) {
-                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut limits, mut joined)
+                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined)
                     continue
                 }
                 if conns[slot].closing && !conns[slot].want_write {
-                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut limits, mut joined)
+                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined)
                     continue
                 }
             }
@@ -952,26 +1181,26 @@ priv fn run_server(cfg: Config)
             let cap_read: u64 = if conns[slot].phase is Phase.Http { MAX_HEAD_BYTES + 1u64 } else { 1024 }
             let got = if fds[slot] is .Some(ref_fd) { recv_nb(ref_fd, mut conns[slot].rx, cap_read) } else { -2i64 }
             if got == 0i64 || got < -1i64 {
-                close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut limits, mut joined)
+                close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined)
                 continue
             }
 
             if conns[slot].phase is Phase.Http {
-                handle_http(slot, ev_now, cfg, docs_root, world.souls.len(), joined, mut conns, mut limits)
+                handle_http(slot, ev_now, cfg, docs_root, world.souls.len(), joined, mut conns, mut rooms, mut limits)
             }
-            if (conns[slot].phase is Phase.Hello || conns[slot].phase is Phase.Joined) && !conns[slot].closing && conns[slot].rx.len() > 0u64 {
-                if !handle_ws(slot, ev_now, cfg, mut conns, mut world, purse, mut limits, mut joined) {
-                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut limits, mut joined)
+            if !(conns[slot].phase is Phase.Http) && !conns[slot].closing && conns[slot].rx.len() > 0u64 {
+                if !handle_ws(slot, ev_now, cfg, mut conns, mut world, mut room, mut rooms, purse, mut limits, mut joined) {
+                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined)
                     continue
                 }
             }
 
             if !flush_conn(slot, ev_now, mut fds, mut conns, mut poller, mut stats) {
-                close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut limits, mut joined)
+                close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined)
                 continue
             }
             if conns[slot].closing && !conns[slot].want_write {
-                close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut limits, mut joined)
+                close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined)
             }
         }
     }
@@ -985,6 +1214,7 @@ priv fn run_server(cfg: Config)
 pub fn main() {
     provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
         let cfg = parse_config()
+        if cfg.owner.len() == 0 { cfg.owner = make_key() }
         run_server(cfg)
     }
 }

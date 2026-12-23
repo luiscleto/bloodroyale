@@ -1,0 +1,134 @@
+/// What may be called out in Hell. Blood, death and damnation are fine. This is a basic filter: it catches the
+/// usual words and the usual ways of hiding them, not somebody determined.
+namespace royale.hell
+
+// In rot13, so that nobody has to read them here. FOUL is caught anywhere inside a word, RUDE only as a
+// whole word, with or without an s or an ed, so that nobody is silenced for coming from Scunthorpe.
+const FOUL: str = "shpx fuvg avttre avttn snttbg zbgureshpx juber nffubyr nefrubyr ohyyfuvg pbpxfhpx jnaxre ergneq genaal xvyylbhefrys"
+const RUDE: str = "phag ovgpu qvpx pbpx phz snt fyhg encr encvfg encvat gvgf gjng jnax nff nefr cvff cravf intvan chffl fcvp xvxr puvax pbba cnxv qlxr ubzb cbea anmv uvgyre xlf wvmm obbo qvyqb phagl ovgpul"
+
+/// One word as it is read, not as it is spelt: small letters, and where each came from.
+priv struct Read { letters: Vec<u8> = [], from: Vec<u64> = [] }
+
+/// The letter a byte stands for, or 0. Signs only count as letters in front of another one.
+priv fn letter(b: u8, next: u8) -> u8 {
+    if b >= 97 && b <= 122 { return b }
+    if b >= 65 && b <= 90 { return b + 32 }
+    let sign: u8 = match b {
+        48 => 111
+        49 => 105
+        51 => 101
+        52 => 97
+        53 => 115
+        55 => 116
+        33 | 124 => 105
+        36 => 115
+        64 => 97
+        43 => 116
+        _ => 0
+    }
+    if sign == 0 || (b >= 48 && b <= 57) { return sign }
+    if std.text.is_ascii_alnum(next) { sign } else { 0 }
+}
+
+priv fn read(s: str) -> Vec<Read> {
+    let words: Vec<Read> = []
+    let w = Read {}
+    let small = false
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let c = letter(b, if i + 1 < s.len() { s.byte(i + 1) } else { 0 })
+        let big = std.text.is_ascii_upper(b)
+        // aNewWord starts at a capital after a small letter.
+        if (c == 0 || (big && small)) && w.letters.len() > 0 {
+            words.push(std.mem.replace(mut w, Read {}))
+        }
+        if c != 0 { w.letters.push(c); w.from.push(i) }
+        small = std.text.is_ascii_lower(b)
+    }
+    if w.letters.len() > 0 { words.push(move w) }
+    // L e t t e r s standing alone are one word.
+    let all: Vec<Read> = []
+    let row = Read {}
+    for w in words {
+        if w.letters.len() == 1 { row.letters.push(w.letters[0]); row.from.push(w.from[0]) }
+        else {
+            if row.letters.len() > 2 { all.push(std.mem.replace(mut row, Read {})) }
+            row.letters.clear()
+            row.from.clear()
+        }
+        all.push(Read { letters: w.letters.clone(), from: w.from.clone() })
+    }
+    if row.letters.len() > 2 { all.push(move row) }
+    all
+}
+
+/// How far a bad word reaches from `at`, or 0. Each letter may be drawn out: "baaad" is "bad", but "as" isn't "ass".
+priv fn reach(w: Read, at: u64, bad: str) -> u64 {
+    let i = at
+    let k: u64 = 0
+    while k < bad.len() {
+        let c = plain(bad.byte(k))
+        let need: u64 = 0
+        while k < bad.len() && plain(bad.byte(k)) == c { need += 1; k += 1 }
+        let have: u64 = 0
+        while i < w.letters.len() && w.letters[i] == c { have += 1; i += 1 }
+        if have < need { return 0 }
+    }
+    i
+}
+
+priv fn plain(b: u8) -> u8 { if b >= 97 && b <= 122 { (b - 97 + 13) % 26 + 97 } else { b } }
+
+/// The bytes of `s` that spell something foul.
+priv fn stains(s: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let foul = FOUL.split(" ")
+    let rude = RUDE.split(" ")
+    for w in read(s) {
+        // 455 is a number.
+        let digits = true
+        for i in w.from { if !std.text.is_ascii_digit(s.byte(i)) { digits = false } }
+        if digits { continue }
+        for bad in foul {
+            for at in 0..w.letters.len() {
+                let end = reach(w, at, bad)
+                if end > at { for k in at..end { out.push(w.from[k]) } }
+            }
+        }
+        for bad in rude {
+            let end = reach(w, 0, bad)
+            if end == 0 { continue }
+            let rest = w.letters.len() - end
+            let ends = rest == 0 || (rest == 1 && w.letters[end] == 115) || (rest == 2 && w.letters[end] == 101 && (w.letters[end + 1] == 100 || w.letters[end + 1] == 115))
+            if ends { for k in 0..w.from.len() { out.push(w.from[k]) } }
+        }
+    }
+    out
+}
+
+pub fn is_foul(s: str) -> bool { stains(s).len() > 0 }
+
+/// The same words with the foul ones starred out.
+pub fn clean(s: str) -> str {
+    let spots = stains(s)
+    if spots.len() == 0 { return s.clone() }
+    let b = std.bytes.of_str(s)
+    for i in spots { b[i] = 42 }
+    std.bytes.to_str(b.view_of()) ?? ""
+}
+
+/// Something said, in one line: any script, but nothing that hides, reverses or breaks the text around it.
+pub fn spoken(s: str, most: u64) -> str {
+    let out = ""
+    for c in s.chars() {
+        if c < 32 || (c >= 127 && c < 160) || (c >= 0x200b && c <= 0x200f) || (c >= 0x2028 && c <= 0x202e) || (c >= 0x2060 && c <= 0x206f) || c == 0xfeff || (c >= 0xe0000 && c <= 0xe0fff) { continue }
+        // Stacks of accents climb over the lines above.
+        if c >= 0x300 && c <= 0x36f { continue }
+        let one = std.text.from_scalar(c)
+        if out.len() + one.len() > most { break }
+        out.push(one)
+    }
+    let short: view str = out.trim()
+    clean("$short")
+}

@@ -92,6 +92,9 @@ struct View {
     pressed: u8
     time: f32, tide: f32, rite: f32, glory: f32, priest: u32, tick: u32
     names: Vec<str>
+    /// Lines nobody has read yet, and who is here. Both as text for the page.
+    talk: str
+    room: str
     hall: str
     board: [Lord; 8]
     marks: Vec<Mark>
@@ -129,7 +132,7 @@ fn View.new(seed: u64) -> View {
         ground: royale.hell.Ground { seed: 0, base: [], top: [], kind: [], dirty: [], marked: [] }
         wet: [], stale: [], peak: [], queue: [], drying: 0, seen: [], told: [], me: Me {}, sent: [Sent {}; 64], seq: 0, owed: 0.0
         want: royale.hell.Want {}, pressed: 0, time: 0.0, tide: 0.0, rite: 0.0, glory: -1.0, priest: royale.hell.NOBODY, tick: 0
-        names: [], hall: "", board: [Lord {}; 8], marks: [], shots: [], rides: [], fires: [], globs: [], alive: 0, players: 0
+        names: [], talk: "", room: "", hall: "", board: [Lord {}; 8], marks: [], shots: [], rides: [], fires: [], globs: [], alive: 0, players: 0
         notes: [], title: "", sub: "", title_left: 0.0, bits: [], waves: [], rings: [], cues: []
         dice: royale.hell.Dice.new(seed), clock: 0.0, cam: Camera {}, hurt: 0.0, shake: 0.0, heat: 0.0, gone: 0.0, rage: 0.0, punch: 0.0, bolt: 0.0, foe: royale.hell.NOBODY, offer: royale.hell.NOBODY, quality: 1.0
     }
@@ -191,6 +194,8 @@ fn View.heard(mut v: View, frame: [u8]) {
             royale.hell.M_RIDES => v.read_rides(body)
             royale.hell.M_BOARD => v.read_board(body)
             royale.hell.M_NAMES => v.read_names(body)
+            royale.hell.M_CHAT => v.read_chat(body)
+            royale.hell.M_ROOM => v.read_room(body)
             royale.hell.M_HALL => v.hall = std.bytes.to_str(body) ?? ""
             royale.hell.M_SHOTS => {
                 v.shots.clear()
@@ -258,6 +263,32 @@ priv fn View.hello(mut v: View, b: [u8]) {
     v.waves.clear()
     v.rings.clear()
     if again { v.say("the world begins again", "somebody became a god. it will not be the last", 6.0) }
+}
+
+/// A line of talk: who, by number, whether it was the reader, the name and the words, between tabs.
+priv fn View.read_chat(mut v: View, b: [u8]) {
+    if b.len() < 3 { return }
+    let from = royale.hell.u16_at(b, 0)
+    let n = b[2].to_u64()
+    if 3 + n > b.len() || v.talk.len() > 20000 { return }
+    v.talk.push("$from\t${royale.hell.spoken(std.bytes.to_str(b[3..3 + n]) ?? "", 40)}\t${royale.hell.spoken(std.bytes.to_str(b[3 + n..b.len()]) ?? "", royale.hell.LINE)}\n")
+}
+
+/// The first line: whether it is the reader's, whether it has a password, how many are in, and its name.
+/// Then one for each: number, bits, name.
+priv fn View.read_room(mut v: View, b: [u8]) {
+    if b.len() < 4 { return }
+    let n = b[3].to_u64()
+    if 4 + n > b.len() { return }
+    let s = "${b[0] & 1}\t${(b[0] >> 1) & 1}\t${royale.hell.u16_at(b, 1)}\t${royale.hell.spoken(std.bytes.to_str(b[4..4 + n]) ?? "", 60)}\n"
+    let at = 4 + n
+    while at + 4 <= b.len() {
+        let long = b[at + 3].to_u64()
+        if at + 4 + long > b.len() { break }
+        s.push("${royale.hell.u16_at(b, at)}\t${b[at + 2]}\t${royale.hell.spoken(std.bytes.to_str(b[at + 4..at + 4 + long]) ?? "", 40)}\n")
+        at += 4 + long
+    }
+    v.room = move s
 }
 
 priv fn View.read_names(mut v: View, b: [u8]) {

@@ -51,11 +51,21 @@ A behemoth's death is shared like any other, so bring friends, or let the crowd 
 
 ## Play
 
-Open [the page](https://cleto.dev/bloodroyale/) and press **Descend** for an arena of your own, which runs in your browser. Or type the address of somebody's arena. **Watch** shows you either one without taking part, and you can join in whenever you like.
+There are three ways to play, all from [the page](https://cleto.dev/bloodroyale/):
+
+| | Runs in | Good for |
+|---|---|---|
+| **Descend** | your browser | you alone |
+| **Open a room** | your browser, for as long as the tab is open | you and some friends: you get a link to send them |
+| **Join** a server | somebody's machine | hundreds, day and night |
+
+A room can have a password and a limit on players, and can be left out of the public list. Players connect to its host directly, so they can find out each other's internet addresses, and a few networks don't allow it. Rooms need a server to list them and introduce people: a page handed out by a server uses that server. **Watch** shows you either one without taking part, and you can join in whenever you like.
 
 When you die you see the arena through whoever drank you. Click, or press A and D, to watch other players, the strongest demons and the behemoths. Press Space to rise again.
 
 WASD to run, mouse to look, click to swing (keep clicking for a backhand, then a chop; swing in the air to spin), right click for a wave, E to slam, Shift to dash, Space to jump, Q for a relic, R to ride or get off. Five kills in a row send you into a frenzy. Phones and gamepads work too.
+
+Enter opens the chat when others are around. Nothing said is kept. A basic filter stars out foul words, and foul names become Nameless. Whoever owns the arena can throw people out from the menu, and they stay out for ten minutes.
 
 ## Host an arena
 
@@ -74,8 +84,13 @@ blood build royale.host.main --release -o bloodroyale    # the server
 | `--souls` | 3000 | demons and players together, up to 20000 |
 | `--players` | 200 | the most players and watchers at once |
 | `--upload` | no limit | the most to send, in Mbit/s. Near it players are sent less, then new ones are turned away |
+| `--password` | none | whoever joins must know it |
+| `--owner` | made up at each start | the owner's key. Say `/owner KEY` in the arena's chat to be able to throw people out |
+| `--rooms` | 200 | how many rooms in other people's browsers to list and introduce people to. 0 for none |
 | `--hall` | hall.txt | where the gods are remembered |
 | `--docs` | docs | the page to serve |
+
+Put the password and the key in `ROYALE_PASSWORD` and `ROYALE_OWNER` instead if others use the machine: they can read a command line.
 
 To let friends in without opening a port or paying for anything, put a tunnel in front:
 
@@ -84,6 +99,14 @@ cloudflared tunnel --url http://127.0.0.1:8666
 ```
 
 It prints an address like `https://some-words.trycloudflare.com`. Send that: it serves the page and the arena. Anyone who knows the address can join, so close the tunnel when you're done.
+
+To appear in another server's list, tell it where you are every minute or two. Your arena needs a public name and HTTPS:
+
+```sh
+while :; do curl -s "https://their.server/announce?at=your.server"; sleep 60; done
+```
+
+To give a page hosted elsewhere, like on GitHub Pages, a server for its rooms, put the server's name in `royale-home` at the top of `docs/index.html`.
 
 Upload is the limit, not the machine. Measured on a laptop (i9-13950HX), with everybody getting 15 updates a second:
 
@@ -100,8 +123,8 @@ A home line with 50 Mbit/s of upload carries about 100 players. The players were
 | Folder | |
 |---|---|
 | `hell/` | the arena: ground, combat, minds, beasts, relics, the sea, the Hall, and the wire format. Same code in the server and the browser |
-| `host/` | the server: HTTP, WebSockets, 30 ticks a second |
-| `solo/` | the arena as WebAssembly, for one player, in a worker |
+| `host/` | the server: HTTP, WebSockets, 30 ticks a second, and the list of rooms |
+| `solo/` | the arena as WebAssembly, in a worker: for one player, or for a room |
 | `view/` | what you see: decoding, prediction, particles, the voxel models of demons and beasts, camera and shaders |
 | `din/` | every sound, synthesised when the page loads |
 | `docs/` | the page: a few hundred lines of JavaScript that hand Blood's numbers to WebGL, Web Audio and the network |

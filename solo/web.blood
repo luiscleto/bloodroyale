@@ -1,7 +1,23 @@
 /// What the page's arena worker calls.
 namespace royale.solo
 
+/// Somebody else's connection to an arena that lets people in.
+struct Guest {
+    here: bool = false
+    /// They know the password.
+    known: bool = false
+    /// Their number in the room, once they are in.
+    member: Option<u32> = .None
+    viewer: royale.hell.Viewer = royale.hell.Viewer.new(royale.hell.NOBODY)
+}
+
 struct Solo {
+    room: royale.hell.Room
+    /// The number of whoever's browser this is.
+    me: Option<u32>
+    guests: Vec<Guest>
+    /// The most who may be in, with whoever's browser this is.
+    most: u64
     world: royale.hell.World
     eye: royale.hell.Viewer
     hall: royale.hell.Hall
@@ -18,7 +34,7 @@ pub fn solo_open(seed: u64, souls: u32, hall: [u8]) -> u64 {
     for _ in 0..1500u64 { world.step() }
     let eye = royale.hell.Viewer.new(royale.hell.NOBODY)
     eye.budget = 0
-    std.hot.box_new<Solo>(Solo { world: move world, eye: move eye, hall: move gods, playing: false, said: std.bytes.Bytes.new() })
+    std.hot.box_new<Solo>(Solo { room: royale.hell.Room.new("", "", ""), me: .None, guests: [], most: 1, world: move world, eye: move eye, hall: move gods, playing: false, said: std.bytes.Bytes.new() })
 }
 
 /// Until somebody joins, the page watches the strongest demon there is.
@@ -35,8 +51,12 @@ pub fn solo_watch(handle: u64) {
 pub fn solo_hear(handle: u64, packet: [u8]) {
     let .Some(s) = std.hot.try_box_take<Solo>(handle) else { return }
     defer { std.hot.box_put<Solo>(handle, move s) }
+    if royale.hell.is_for_room(packet) { if s.me is .Some(n) { let _ = s.room.hear(n, packet) }; return }
     s.world.listen(mut s.eye, packet)
     s.playing = s.eye.id != royale.hell.NOBODY
+    if packet.len() == 0 || (packet[0] != royale.hell.P_JOIN && packet[0] != royale.hell.P_WATCH) { return }
+    if s.me is .Some(n) { s.room.became(n, royale.hell.name_in(packet), s.eye.id) }
+    else { s.me = .Some(s.room.enter(royale.hell.name_in(packet), s.eye.id, true)) }
 }
 
 /// One tick. Returns how long the frame for the page is, or 0 when there is none this time.
@@ -45,6 +65,7 @@ pub fn solo_step(handle: u64, when: u64) -> u32 {
     let .Some(s) = std.hot.try_box_take<Solo>(handle) else { return 0 }
     defer { std.hot.box_put<Solo>(handle, move s) }
     s.world.step()
+    s.room.step(royale.hell.TICK)
     if s.world.ascent() is .Some(a) {
         s.hall.add(a, when)
         s.world.show_hall(s.hall.clone())
@@ -52,6 +73,7 @@ pub fn solo_step(handle: u64, when: u64) -> u32 {
     if !s.world.due() { return 0 }
     s.said = std.bytes.Bytes.new()
     s.world.tell(mut s.eye, mut s.said)
+    if s.me is .Some(n) { s.room.tell(n, mut s.said) }
     s.said.len().to_u32()
 }
 
@@ -60,6 +82,100 @@ pub fn solo_said(handle: u64, mut out: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<Solo>(handle) else { return 0 }
     defer { std.hot.box_put<Solo>(handle, move s) }
     copy(s.said.view_of(), mut out)
+}
+
+// Company
+// -------
+
+/// Opens the doors: from now on others may come in.
+@export("solo_let")
+pub fn solo_let(handle: u64, name: [u8], password: [u8], most: u32) {
+    let .Some(s) = std.hot.try_box_take<Solo>(handle) else { return }
+    defer { std.hot.box_put<Solo>(handle, move s) }
+    s.room = royale.hell.Room.new(royale.hell.spoken(std.bytes.to_str(name) ?? "", 40), std.bytes.to_str(password) ?? "", "")
+    s.me = .None
+    s.most = std.num.min(most.to_u64(), royale.hell.seats(s.world.souls.len()))
+}
+
+/// Somebody is at the door. Returns the number to call them by.
+@export("solo_enter")
+pub fn solo_enter(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Solo>(handle) else { return 0 }
+    defer { std.hot.box_put<Solo>(handle, move s) }
+    for k in 0..s.guests.len() { if !s.guests[k].here { s.guests[k] = Guest { here: true }; return k.to_u32() } }
+    s.guests.push(Guest { here: true })
+    (s.guests.len() - 1).to_u32()
+}
+
+/// Something a guest says. 0 if all is well; otherwise they must go: 1 for the password, 2 because the
+/// arena is full, 3 because they make no sense.
+@export("solo_guest")
+pub fn solo_guest(handle: u64, guest: u32, packet: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Solo>(handle) else { return 3 }
+    defer { std.hot.box_put<Solo>(handle, move s) }
+    let g = guest.to_u64()
+    if g >= s.guests.len() || !s.guests[g].here { return 3 }
+    if s.guests[g].member is .Some(n) {
+        if royale.hell.is_for_room(packet) { return if s.room.hear(n, packet) { 0 } else { 3 } }
+        let before = s.guests[g].viewer.id
+        s.world.listen(mut s.guests[g].viewer, packet)
+        if s.guests[g].viewer.id != before { s.room.became(n, royale.hell.name_in(packet), s.guests[g].viewer.id) }
+        return 0
+    }
+    match s.room.door(packet, s.guests[g].known) {
+        .Known => { s.guests[g].known = true; return 0 }
+        .Locked => return 1
+        .Nonsense => return 3
+        .In => ()
+    }
+    let inside: u64 = 1
+    for o in s.guests { if o.member is .Some(_) { inside += 1 } }
+    if inside >= s.most { return 2 }
+    let name = royale.hell.name_in(packet)
+    let id: Option<u32> = if packet[0] == royale.hell.P_JOIN { s.world.join(name) } else { .Some(royale.hell.NOBODY) }
+    let .Some(id) = id else { return 2 }
+    s.guests[g].viewer = royale.hell.Viewer.new(id)
+    s.guests[g].member = .Some(s.room.enter(name, id, false))
+    0
+}
+
+@export("solo_gone")
+pub fn solo_gone(handle: u64, guest: u32) {
+    let .Some(s) = std.hot.try_box_take<Solo>(handle) else { return }
+    defer { std.hot.box_put<Solo>(handle, move s) }
+    let g = guest.to_u64()
+    if g >= s.guests.len() || !s.guests[g].here { return }
+    if s.guests[g].member is .Some(n) {
+        if s.guests[g].viewer.id != royale.hell.NOBODY { s.world.leave(s.guests[g].viewer.id) }
+        s.room.leave(n)
+    }
+    s.guests[g] = Guest {}
+}
+
+/// The frame for one guest, after a step that had one for the page. `solo_said` hands it over.
+@export("solo_tell")
+pub fn solo_tell(handle: u64, guest: u32) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Solo>(handle) else { return 0 }
+    defer { std.hot.box_put<Solo>(handle, move s) }
+    let g = guest.to_u64()
+    if g >= s.guests.len() { return 0 }
+    let .Some(n) = s.guests[g].member else { return 0 }
+    s.said = std.bytes.Bytes.new()
+    s.world.tell(mut s.guests[g].viewer, mut s.said)
+    s.room.tell(n, mut s.said)
+    s.said.len().to_u32()
+}
+
+/// One more guest the owner threw out, by number and one more, or 0.
+@export("solo_thrown")
+pub fn solo_thrown(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Solo>(handle) else { return 0 }
+    defer { std.hot.box_put<Solo>(handle, move s) }
+    while s.room.thrown.len() > 0 {
+        let .Ok(who) = (try s.room.thrown.pop()) else { return 0 }
+        for g in 0..s.guests.len() { if s.guests[g].member == .Some(who) { return g.to_u32() + 1 } }
+    }
+    0
 }
 
 /// The Hall, for the browser to keep.

@@ -4,7 +4,7 @@
 /// A frame from a player is one message: a byte of kind and a body.
 namespace royale.hell
 
-pub const VERSION: u8 = 4
+pub const VERSION: u8 = 5
 
 pub const M_HELLO: u8 = 1
 pub const M_SNAP: u8 = 2
@@ -18,6 +18,11 @@ pub const M_SHOTS: u8 = 9
 /// Who sits on what, two numbers a pair.
 pub const M_RIDES: u8 = 10
 
+/// Somebody spoke: who by number and by name, and what.
+pub const M_CHAT: u8 = 11
+/// Who is here, and what the reader may do about it.
+pub const M_ROOM: u8 = 12
+
 pub const P_JOIN: u8 = 1
 pub const P_WANT: u8 = 2
 /// Watches without a body. Whoever does may still join later.
@@ -26,6 +31,14 @@ pub const P_WATCH: u8 = 3
 pub const P_RISE: u8 = 4
 /// Looks through other eyes: a second byte says the next pair (1) or the one before (0).
 pub const P_LOOK: u8 = 5
+/// The arena's password, before anything else.
+pub const P_KEY: u8 = 6
+/// Something to say to everybody.
+pub const P_SAY: u8 = 7
+/// Throws somebody out, by their number in the room. Only its owner may.
+pub const P_THROW: u8 = 8
+/// Proves to be the owner.
+pub const P_OWN: u8 = 9
 
 /// Bytes a frame should stay under for a player with a good line, and the least worth sending.
 pub const BUDGET: u64 = 3600

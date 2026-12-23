@@ -31,6 +31,7 @@ function rawHttpGet(port, reqPath) {
 // Hits, clangs, drinks, rot and pickups are told in fewer bytes.
 const LIGHT = new Set([1, 2, 4, 13, 11, 14, 15, 17, 19]);
 
+let chats = 0;
 function parseServerFrame(buf, expectedSouls) {
   const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
   let off = 0;
@@ -49,7 +50,7 @@ function parseServerFrame(buf, expectedSouls) {
       const ver = buf[off];
       const id = view.getUint32(off + 1, true);
       const souls = view.getUint32(off + 17, true);
-      if (ver !== 4) return { ok: false, err: `M_HELLO version=${ver}` };
+      if (ver !== 5) return { ok: false, err: `M_HELLO version=${ver}` };
       if (souls !== expectedSouls) return { ok: false, err: `M_HELLO souls=${souls}` };
       helloId = id;
     } else if (kind === 2) { // M_SNAP
@@ -104,6 +105,14 @@ function parseServerFrame(buf, expectedSouls) {
       if (len % 4 !== 0) return { ok: false, err: `M_RIDES len=${len}` };
     } else if (kind === 9) { // M_SHOTS
       if (len % 7 !== 0) return { ok: false, err: `M_SHOTS len=${len}` };
+    } else if (kind === 11) { // M_CHAT
+      if (len < 3 || 3 + buf[off + 2] > len) return { ok: false, err: `M_CHAT len=${len}` };
+      new TextDecoder("utf-8", { fatal: true }).decode(buf.subarray(off + 3, off + len));
+      chats += 1;
+    } else if (kind === 12) { // M_ROOM
+      let p = off + 4 + buf[off + 3];
+      while (p < off + len) p += 4 + buf[p + 3];
+      if (p !== off + len) return { ok: false, err: `M_ROOM overrun` };
     } else {
       return { ok: false, err: `unknown msg kind=${kind}` };
     }
@@ -236,7 +245,7 @@ try {
   assert(rArena.headers.get("access-control-allow-origin") === "*", `CORS header missing`);
   const info0 = await rArena.json();
   assert(
-    info0.name === "Try Arena" && info0.souls === SOULS && info0.players === 0 && info0.most <= MAX_PLAYERS && info0.version === 4,
+    info0.name === "Try Arena" && info0.souls === SOULS && info0.players === 0 && info0.most <= MAX_PLAYERS && info0.version === 5,
     `bad /arena.json: ${JSON.stringify(info0)}`,
   );
 

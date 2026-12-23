@@ -1,0 +1,185 @@
+/// A meeting place. Browsers that host an arena leave their name here, others find them, and the two are
+/// introduced: every word they need to connect to each other is passed on unread. After that they talk
+/// directly, and nothing of the game goes through this server. Other servers can be listed too.
+///
+/// Words are lines of text with tabs between. A host says: open, now, word, bar. A guest says: knock, word.
+namespace royale.host
+
+pub const MAX_MEET_FRAME: u64 = 16384
+/// What a guest may say before it must have connected, or given up.
+pub const MAX_GUEST_WORDS: u32 = 64
+pub const GUEST_TIMEOUT_NS: u64 = 120_000_000_000
+pub const ROOMS_PER_ADDR: u64 = 2
+pub const ARENA_LIFE_NS: u64 = 180_000_000_000
+pub const MAX_ARENAS: u64 = 100
+/// How long somebody who was thrown out stays out.
+pub const BAR_NS: u64 = 600_000_000_000
+
+priv struct Knock { guest: u32, addr: str }
+
+pub struct Listing {
+    pub code: str
+    pub name: str
+    pub players: u64
+    pub most: u64
+    pub souls: u64
+    pub version: u64
+    pub locked: bool
+    pub listed: bool
+    /// The connection of the browser that hosts it.
+    pub host: u32
+    addr: str
+    /// Who knocked, by connection and address, to keep out whoever is thrown out later.
+    knocks: Vec<Knock>
+}
+
+priv struct Arena { at: str, addr: str, until_ns: u64 }
+
+priv struct Bar { code: str, addr: str, until_ns: u64 }
+
+pub struct Rooms {
+    /// The most there may be. 0 when this server is no meeting place.
+    pub most: u64
+    pub list: Vec<Listing>
+    arenas: Vec<Arena>
+    bars: Vec<Bar>
+    /// Somebody was sent something outside their own turn.
+    stirred: bool
+}
+
+pub fn Rooms.new(most: u64) -> Rooms { Rooms { most, list: [], arenas: [], bars: [], stirred: false } }
+
+const DREAD: [str; 32] = [
+    "skull", "bone", "ash", "gore", "maw", "claw", "horn", "fang", "tomb", "pyre", "scar", "wrath", "dread", "grave", "ember", "thorn",
+    "spine", "venom", "crypt", "howl", "blight", "sorrow", "iron", "rust", "raven", "worm", "chain", "cinder", "marrow", "fury", "hex", "rot",
+]
+
+/// A room's code follows from a secret only its host knows, so the host can come back to it after a broken
+/// line, and nobody else can take it.
+pub fn code_of(secret: str) -> str {
+    let h = std.crypto.sha256(std.bytes.of_str("blood royale room $secret").view_of())
+    let out = std.bytes.Bytes.new()
+    out.push_str(DREAD[h[0].to_u64() & 31])
+    out.push_byte(45)
+    let glyphs = "abcdefghijkmnpqrstuvwxyz23456789"
+    for k in 1..7u64 { out.push_byte(glyphs.byte(h[k].to_u64() & 31)) }
+    out.to_str() ?? ""
+}
+
+/// Opens a room, or says why not.
+pub fn Rooms.open(mut r: Rooms, secret: str, name: str, most: u64, souls: u64, version: u64, locked: bool, listed: bool, host: u32, addr: str) -> Result<str, str> {
+    if secret.len() < 16 || secret.len() > 100 { return .Err("That is no secret.") }
+    let code = code_of(secret)
+    let same: u64 = 0
+    // The same host again, before its old line was found dead.
+    let knocks: Vec<Knock> = []
+    for l in r.list { if l.code == code { knocks = l.knocks.clone() } }
+    r.list.retain { l => l.code != code }
+    for l in r.list { if l.addr == addr { same += 1 } }
+    if r.list.len() >= r.most { return .Err("There are too many rooms already.") }
+    if same >= ROOMS_PER_ADDR { return .Err("Two rooms at one address is the most.") }
+    let shown = royale.hell.spoken(name, 40)
+    r.list.push(Listing {
+        code: code.clone(), name: if shown.len() == 0 { "a room in Hell" } else { shown }, players: 1, most: std.num.clamp(most, 1, 1000)
+        souls: std.num.min(souls, 20000), version, locked, listed, host, addr: addr.clone(), knocks: move knocks
+    })
+    .Ok(code)
+}
+
+pub fn Rooms.find(r: Rooms, code: str) -> Option<u64> {
+    for i in 0..r.list.len() { if std.text.eq_ignore_ascii_case(r.list[i].code, code) { return .Some(i) } }
+    .None
+}
+
+pub fn Rooms.of_host(r: Rooms, host: u32) -> Option<u64> {
+    for i in 0..r.list.len() { if r.list[i].host == host { return .Some(i) } }
+    .None
+}
+
+pub fn Rooms.close(mut r: Rooms, host: u32) { r.list.retain { l => l.host != host } }
+
+pub fn Rooms.knock(mut r: Rooms, i: u64, guest: u32, addr: str) {
+    if r.list[i].knocks.len() >= 500 { r.list[i].knocks = [] }
+    r.list[i].knocks.push(Knock { guest, addr: addr.clone() })
+}
+
+/// Keeps out a guest who knocked at room `i`.
+pub fn Rooms.bar(mut r: Rooms, i: u64, guest: u32, now: u64) {
+    if r.bars.len() >= 2000 { return }
+    let code = r.list[i].code.clone()
+    let addr = ""
+    for k in r.list[i].knocks { if k.guest == guest { addr = k.addr.clone() } }
+    if addr.len() > 0 { r.bars.push(Bar { code, addr, until_ns: now + BAR_NS }) }
+}
+
+pub fn Rooms.barred(r: Rooms, code: str, addr: str, now: u64) -> bool {
+    for b in r.bars { if b.until_ns > now && b.addr == addr && b.code == code { return true } }
+    false
+}
+
+pub fn Rooms.prune(mut r: Rooms, now: u64) {
+    r.arenas.retain { a => a.until_ns > now }
+    r.bars.retain { b => b.until_ns > now }
+}
+
+/// Another server says it is there. It is listed for three minutes; whoever reads the list asks it how it is.
+pub fn Rooms.announce(mut r: Rooms, at: str, addr: str, now: u64) -> bool {
+    if r.most == 0 || !is_address(at) { return false }
+    let at = std.text.ascii_lower_str(at)
+    let same: u64 = 0
+    for i in 0..r.arenas.len() {
+        if r.arenas[i].at == at { r.arenas[i].until_ns = now + ARENA_LIFE_NS; return true }
+        if r.arenas[i].addr == addr { same += 1 }
+    }
+    if same >= ROOMS_PER_ADDR || r.arenas.len() >= MAX_ARENAS { return false }
+    r.arenas.push(Arena { at, addr: addr.clone(), until_ns: now + ARENA_LIFE_NS })
+    true
+}
+
+/// A number in a line of words, or 0.
+pub fn number(s: str) -> u64 {
+    let n: Option<u64> = try std.num.parse_u64(s)
+    n ?? 0
+}
+
+/// A public name with perhaps a port. Numbers and names without a dot lead into somebody's own network.
+pub fn is_address(at: str) -> bool {
+    if at.len() < 4 || at.len() > 100 { return false }
+    let host = at.split(":")
+    if host.len() > 2 { return false }
+    if host.len() == 2 { let port = number(host[1]); if port == 0 || port > 65535 { return false } }
+    let parts = host[0].split(".")
+    if parts.len() < 2 { return false }
+    for p in parts {
+        if p.len() == 0 || p.byte(0) == 45 || p.byte(p.len() - 1) == 45 { return false }
+        for i in 0..p.len() { if !std.text.is_ascii_alnum(p.byte(i)) && p.byte(i) != 45 { return false } }
+    }
+    let last = parts[parts.len() - 1]
+    if std.text.eq_ignore_ascii_case(last, "local") || std.text.eq_ignore_ascii_case(last, "internal") || std.text.eq_ignore_ascii_case(last, "localhost") { return false }
+    std.text.is_ascii_alpha(last.byte(0))
+}
+
+pub fn Rooms.json(r: Rooms) -> str {
+    let s = "{\"rooms\":["
+    let first = true
+    for l in r.list {
+        if !l.listed { continue }
+        if !first { s.push(",") }
+        first = false
+        s.push("{\"code\":${std.json.encode(l.code)},\"name\":${std.json.encode(l.name)},\"players\":${l.players},\"most\":${l.most},\"souls\":${l.souls},\"locked\":${l.locked},\"version\":${l.version}}")
+    }
+    s.push("],\"arenas\":[")
+    for i in 0..r.arenas.len() { if i > 0 { s.push(",") }; s.push(std.json.encode(r.arenas[i].at)) }
+    s.push("]}")
+    s
+}
+
+/// The value of `key` in a request's query, if it needs no unescaping but for a colon.
+pub fn query_of(target: str, key: str) -> Option<str> {
+    let .Ok(q) = (try target.find("?")) else { return .None }
+    let rest: view str = target[q + 1..target.len()]
+    for pair in "$rest".split("&") {
+        if pair.starts_with("$key=") { let v: view str = pair[key.len() + 1..pair.len()]; return .Some("$v".replace("%3A", ":").replace("%3a", ":")) }
+    }
+    .None
+}
