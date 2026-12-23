@@ -15,7 +15,6 @@ pub struct HttpRequest {
     pub connection: Option<str>
     pub ws_key: Option<str>
     pub ws_version: Option<str>
-    pub cf_ip: Option<str>
     pub xff: Option<str>
 }
 
@@ -59,7 +58,6 @@ pub fn parse_http_request(head: str) -> Option<HttpRequest> {
     let connection: Option<str> = .None
     let ws_key: Option<str> = .None
     let ws_version: Option<str> = .None
-    let cf_ip: Option<str> = .None
     let xff: Option<str> = .None
 
     for i in 1..lines.len() {
@@ -76,14 +74,12 @@ pub fn parse_http_request(head: str) -> Option<HttpRequest> {
             ws_key = .Some("$v")
         } else if std.text.eq_ignore_ascii_case(k, "sec-websocket-version") {
             ws_version = .Some("$v")
-        } else if std.text.eq_ignore_ascii_case(k, "cf-connecting-ip") {
-            cf_ip = .Some("$v")
         } else if std.text.eq_ignore_ascii_case(k, "x-forwarded-for") {
             xff = .Some("$v")
         }
     }
 
-    .Some(HttpRequest { method, target: "$target", upgrade, connection, ws_key, ws_version, cf_ip, xff })
+    .Some(HttpRequest { method, target: "$target", upgrade, connection, ws_key, ws_version, xff })
 }
 
 /// Checks whether a comma-separated header list contains `token` (ASCII case-insensitive).
@@ -112,23 +108,47 @@ pub fn ws_upgrade_key(req: HttpRequest) -> Option<str> {
 
 pub fn is_loopback_v4(bits: u32) -> bool { (bits >> 24) == 127u32 }
 
-/// Resolves the client's rate-limit address. Forwarded headers are trusted only from loopback.
+/// Resolves the client's rate-limit address. Only a proxy on this machine is believed, and of what it passes on only
+/// the last address in X-Forwarded-For: that one it added itself. Whatever stands before it, or in any other header,
+/// the client may have written.
 pub fn resolve_client_addr(peer_bits: u32, req: HttpRequest) -> str {
-    if is_loopback_v4(peer_bits) {
-        if req.cf_ip is .Some(cf) {
-            let clean = tidy_ip(cf)
-            if clean.len() > 0u64 { return clean }
-        }
-        if req.xff is .Some(xff) {
-            let first: view str = match (try xff.find(",")) {
-                .Ok(idx) => xff[0..idx]
-                .Err(_) => xff[0..xff.len()]
-            }
-            let clean = tidy_ip(first)
-            if clean.len() > 0u64 { return clean }
-        }
+    if is_loopback_v4(peer_bits) && req.xff is .Some(xff) {
+        let hops = xff.split(",")
+        let clean = tidy_ip(hops[hops.len() - 1])
+        if clean.len() > 0u64 { return line_of(clean) }
     }
     std.sys.Ipv4Addr.from_bits(peer_bits).text()
+}
+
+/// What one customer of a provider holds: an IPv4 address, or the first half of an IPv6 one, whose other half
+/// anybody can change as often as they like.
+pub fn line_of(ip: str) -> str {
+    let all = ip.split(":")
+    if all.len() < 3 { return ip.clone() }
+    let last = all[all.len() - 1]
+    // An IPv4 address in IPv6 clothes.
+    if last.contains(".") { return last.clone() }
+    let groups: Vec<str> = []
+    let gap = false
+    for k in 0..all.len() {
+        if all[k].len() > 0 { groups.push(std.text.ascii_lower_str(all[k])); continue }
+        // One "::" stands for as many zeros as are missing. At either end it leaves two empty parts.
+        if gap || k == 0 || k == all.len() - 1 { continue }
+        gap = true
+        let there: u64 = 0
+        for g in all { if g.len() > 0 { there += 1 } }
+        for _ in there..8u64 { groups.push("0") }
+    }
+    let out = ""
+    for k in 0..std.num.min(groups.len(), 4) {
+        let g = groups[k]
+        let from: u64 = 0
+        while from + 1 < g.len() && g.byte(from) == 48 { from += 1 }
+        out.push(g[from..g.len()])
+        out.push(":")
+    }
+    out.push(":")
+    out
 }
 
 priv fn tidy_ip(raw: str) -> str {

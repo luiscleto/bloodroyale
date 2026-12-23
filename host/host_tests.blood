@@ -192,27 +192,35 @@ test "content types cover all required extensions" {
 }
 
 test "http parsing, upgrade detection, and proxy IP trust" {
-    let raw = "GET /arena HTTP/1.1\r\nHost: localhost\r\nUpgrade: WebSocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nCF-Connecting-IP: 203.0.113.5\r\nX-Forwarded-For: 198.51.100.2, 127.0.0.1"
+    let raw = "GET /arena HTTP/1.1\r\nHost: localhost\r\nUpgrade: WebSocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nCF-Connecting-IP: 203.0.113.5\r\nX-Forwarded-For: 198.51.100.2, 192.0.2.44"
     let .Some(req) = parse_http_request(raw) else { assert false; return }
     assert req.method is HttpMethod.Get
     assert req.target == "/arena"
     assert ws_upgrade_key(req) == .Some("dGhlIHNhbXBsZSBub25jZQ==")
 
-    // Proxy headers trusted from loopback (127.0.0.1), CF-Connecting-IP preferred over XFF.
-    assert resolve_client_addr(0x7f00_0001u32, req) == "203.0.113.5"
+    // From a proxy on this machine only what it added itself counts: the last address.
+    assert resolve_client_addr(0x7f00_0001u32, req) == "192.0.2.44"
 
     // Proxy headers ignored from non-loopback peer (192.0.2.9).
     let remote = (192u32 << 24) | (0u32 << 16) | (2u32 << 8) | 9u32
     assert resolve_client_addr(remote, req) == "192.0.2.9"
 
-    // X-Forwarded-For leftmost entry used when CF-Connecting-IP is absent.
-    let raw2 = "GET /arena.json HTTP/1.1\r\nX-Forwarded-For: 198.51.100.7, 10.0.0.1"
-    let .Some(req2) = parse_http_request(raw2) else { assert false; return }
-    assert resolve_client_addr(0x7f00_0001u32, req2) == "198.51.100.7"
+    for (said, line) in [("198.51.100.7", "198.51.100.7"), ("x, 2001:DB8:1:2::9", "2001:db8:1:2::"), ("1.2.3.4, nonsense", "127.0.0.1"), ("1.2.3.4,", "127.0.0.1")] {
+        let .Some(req2) = parse_http_request("GET /arena.json HTTP/1.1\r\nX-Forwarded-For: $said") else { assert false; return }
+        assert resolve_client_addr(0x7f00_0001u32, req2) == line
+    }
 
     // arena.json formatting.
     let j = arena_json("Hell \"One\"", 3000, 12, 200, true, false)
     assert j == "{\"name\":\"Hell \\\"One\\\"\",\"souls\":3000,\"players\":12,\"most\":200,\"locked\":true,\"rooms\":false,\"version\":${royale.hell.VERSION}}"
+}
+
+test "an IPv6 address counts as its first half, however it is written" {
+    for one in ["2001:db8:1:2:3:4:5:6", "2001:db8:1:2::", "2001:0db8:0001:0002::1", "2001:DB8:1:2:ffff::"] { assert line_of(one) == "2001:db8:1:2::" }
+    assert line_of("2001:db8::7") == "2001:db8:0:0::" && line_of("2001:db8::1:2:3:4:5") == "2001:db8:0:1::"
+    assert line_of("::1") == "0:0:0:0::" && line_of("::") == "0:0:0:0::"
+    assert line_of("::ffff:192.0.2.9") == "192.0.2.9" && line_of("192.0.2.9") == "192.0.2.9"
+    for odd in [":::", "1:2", ":", "::::::::::", "1:2:3:4:5:6:7:8:9:a"] { let _ = line_of(odd) }
 }
 
 test "limits enforce per-address sockets, total cap, join cooldown, and frame rate" {
