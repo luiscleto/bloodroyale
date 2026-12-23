@@ -136,6 +136,14 @@ pub struct World {
     cell: Vec<u32>
     /// Everybody as the wire says them, written once for all viewers.
     lines: Vec<Told>
+    /// Who of them is in which square of 16 metres, by number modulo 16: where each lot begins, and all of them.
+    square: Vec<u32>
+    placed: Vec<u32>
+    /// Those who are never forgotten, however far.
+    beacons: Vec<u32>
+    /// How many are up, and how many are players.
+    pub alive: u32
+    pub players: u32
 }
 
 pub fn World.new(seed: u64, souls: u64) -> World {
@@ -148,6 +156,7 @@ pub fn World.new(seed: u64, souls: u64) -> World {
         priest: NOBODY, rite: 0.0, glory: -1.0, risen: .None
         journal: [], forgotten: 0, age: 1, hall: Hall {}, names_rev: 1, hall_rev: 1
         first: Vec.filled(CELLS * CELLS + 1, 0u32), ids: Vec.filled(n, 0u32), filed: 0, cell: Vec.filled(n, NOBODY), lines: Vec.filled(n, Told {})
+        square: Vec.filled(SQUARES * SQUARES * TURNS + 1, 0u32), beacons: [], placed: Vec.filled(n, 0u32), alive: 0, players: 0
     }
     for i in 0..n {
         w.names.push("")
@@ -250,7 +259,7 @@ pub fn World.step(mut w: World) {
     w.fall_chunks()
     w.erode()
     w.note_ground()
-    if w.due() { for i in 0..w.souls.len() { w.lines[i] = w.souls[i].told() } }
+    if w.due() { w.draw_lines() }
 }
 
 /// Whether this is a tick to tell viewers about.

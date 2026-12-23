@@ -1,4 +1,5 @@
-/// What players on thin wires get: bytes, how many demons each frame, and how stale the ground is.
+/// What players on thin wires get: bytes, how many demons each frame, and how stale the ground is. The fingerprint
+/// is of every byte sent: a change that should only be faster leaves it as it was.
 namespace royale.wire
 
 pub fn main() {
@@ -16,6 +17,9 @@ pub fn main() {
             let stale: u64 = 0
             let near_stale: u64 = 0
             let first: u64 = 0
+            let print: u64 = 1469598103934665603
+            let stepping: u64 = 0
+            let telling: u64 = 0
             let most: u64 = 0
             let kinds: Vec<u64> = Vec.filled(16, 0u64)
             for t in 0..900u64 {
@@ -24,11 +28,16 @@ pub fn main() {
                     let a = (t / 60 + k).to_f32()
                     w.souls[i].want = royale.hell.Want { mx: std.f32.cos(a), my: std.f32.sin(a), yaw: a, far: 10.0, buttons: if t % 15 < 8 { 1 } else { 0 } }
                 }
+                let t0 = std.sys.Clock.now()
                 w.step()
+                stepping += std.sys.Clock.now() - t0
                 if !w.due() { continue }
                 for k in 0..eyes.len() {
                     let out = std.bytes.Bytes.new()
+                    let t1 = std.sys.Clock.now()
                     w.tell(mut eyes[k], mut out)
+                    telling += std.sys.Clock.now() - t1
+                    for x in out.view_of() { print = (print ^ x.to_u64()).wrapping_mul(1099511628211) }
                     if t < 60 { first += out.len(); continue }
                     most = std.num.max(most, out.len())
                     let b = out.view_of()
@@ -52,6 +61,7 @@ pub fn main() {
             let f = frames.to_f64()
             let names = ["", "hello", "demons", "columns", "tiles", "events", "board", "names", "hall", "shots"]
             for k in 1..10u64 { if kinds[k] > 0 { std.sys.Stdio.eprintln("  ${names[k]} ${kinds[k].to_f64() / f * 15.0 / 1024.0}") } }
+            std.sys.Stdio.eprintln("  fingerprint $print, a step ${stepping.to_f64() / 900.0e6} ms, a player told ${telling.to_f64() / 1000.0 / 450.0 / eyes.len().to_f64()} us")
             std.sys.Stdio.eprintln("$souls souls, ${eyes.len()} players: ${bytes.to_f64() / f * 15.0 / 1024.0} KB/s, most in a frame $most, first 2 s ${first.to_f64() / eyes.len().to_f64() / 1024.0} KB, sight ${zoom / f}, stale tiles ${stale.to_f64() / f * 30.0} of 4096, within 40 m ${near_stale.to_f64() / f * 30.0}")
         }
     }

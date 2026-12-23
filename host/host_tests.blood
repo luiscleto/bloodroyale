@@ -245,13 +245,21 @@ test "limits enforce per-address sockets, total cap, join cooldown, and frame ra
     assert lim.try_join_addr("10.0.0.2", t0 + 100u64)
     assert lim.try_join_addr("10.0.0.1", t0 + 3_000_000_000u64)
 
-    // Frame rate limit: 90 frames/s allowed, 91st rejected, next second resets.
+    // Ninety messages a second.
     let rate = FrameRate {}
-    for i in 0..90u64 {
-        assert rate.hit(t0 + i * 1_000_000u64)
-    }
-    assert !rate.hit(t0 + 500_000_000u64)
-    assert rate.hit(t0 + 1_000_000_000u64)
+    for _ in 0..90u64 { assert rate.hit(t0) }
+    assert !rate.hit(t0)
+    assert rate.hit(t0 + 20_000_000u64)
+    assert !rate.hit(t0 + 20_000_000u64)
+    // A server that doesn't listen for eight seconds finds thirty a second waiting, and that's fine.
+    let late = FrameRate {}
+    assert late.hit(t0)
+    for _ in 0..240u64 { assert late.hit(t0 + 8_000_000_000u64) }
+    // Talking too fast for long isn't.
+    let fast = FrameRate {}
+    let heard: u64 = 0
+    for i in 0..3000u64 { if fast.hit(t0 + i * 5_000_000u64) { heard += 1 } }
+    assert heard < 1500
 }
 
 test "cli config parses all flags" {

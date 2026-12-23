@@ -11,6 +11,8 @@ pub const MAX_UNSENT_BYTES: u64 = 65536
 pub const JOIN_COOLDOWN_NS: u64 = 3_000_000_000
 pub const HELLO_TIMEOUT_NS: u64 = 10_000_000_000
 pub const UNSENT_TIMEOUT_NS: u64 = 10_000_000_000
+/// Less than this in that time, and nobody is there.
+pub const LEAST_PROGRESS: u64 = 4096
 pub const PING_IDLE_NS: u64 = 20_000_000_000
 pub const DEAD_TIMEOUT_NS: u64 = 10_000_000_000
 pub const MAX_STATIC_BYTES: u64 = 64 * 1024 * 1024
@@ -147,19 +149,20 @@ pub fn Limits.prune_joins(mut l: Limits, now_ns: u64) {
     l.last_join_ns.retain { _, prev => now_ns >= prev && now_ns - prev < JOIN_COOLDOWN_NS }
 }
 
+/// How fast somebody talks. Every message costs a ninetieth of a second, and time that wasn't used is
+/// kept for up to ten: when the server is late to listen, what waited for it arrives all at once.
 @derive(Copy)
 pub struct FrameRate {
-    pub window_ns: u64 = 0
-    pub count: u64 = 0
+    pub last_ns: u64 = 0
+    pub saved_ns: u64 = 1_000_000_000
 }
 
-/// Records one incoming client frame; returns `false` if over 90 frames in 1 second.
+/// Takes in one message. False if they come too fast.
 pub fn FrameRate.hit(mut r: FrameRate, now_ns: u64) -> bool {
-    if r.window_ns == 0u64 || now_ns < r.window_ns || now_ns - r.window_ns >= 1_000_000_000u64 {
-        r.window_ns = now_ns
-        r.count = 1u64
-        return true
-    }
-    r.count += 1u64
-    r.count <= MAX_FRAMES_PER_SEC
+    if r.last_ns > 0 { r.saved_ns = std.num.min(r.saved_ns + now_ns.saturating_sub(r.last_ns), 10_000_000_000) }
+    r.last_ns = std.num.max(r.last_ns, now_ns)
+    let cost = 1_000_000_000 / MAX_FRAMES_PER_SEC
+    if r.saved_ns < cost { return false }
+    r.saved_ns -= cost
+    true
 }

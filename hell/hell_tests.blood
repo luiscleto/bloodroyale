@@ -517,3 +517,34 @@ test "only the owner throws people out, and never another owner" {
     let c = free.enter("Cat", 1, false)
     assert !free.hear(c, [P_OWN, 0]) && !free.members[c.to_u64()].owner
 }
+
+test "everybody whose turn it is gets told, wherever they are, and nobody else" {
+    let w = World.new(5, 1500)
+    for _ in 0..400u64 { w.step() }
+    let a = Viewer.new(w.join("Ann") ?? 0)
+    let b = Viewer.new(NOBODY)
+    let near: u64 = 0
+    let far: u64 = 0
+    for t in 0..200u64 {
+        w.step()
+        if !w.due() { continue }
+        // Beacons are seen from everywhere, and a crowded frame pulls sight in.
+        for k in 0..30u64 { w.lines[k * 7].look = (w.lines[k * 7].look & 0xf8) | RANK_BEACON }
+        w.file_lines()
+        a.zoom = 0.25 + (t % 76).to_f32() / 100.0
+        for k in 0..2u64 {
+            let marks: Vec<u64> = []
+            let at = if k == 0 { w.seat(a) } else { w.seat(b) }
+            let zoom = if k == 0 { a.zoom } else { 1.0 }
+            w.mark(t, zoom, at, mut marks)
+            for i in 0..w.lines.len() {
+                let due = is_due(w.lines[i], at, zoom * zoom, t + i)
+                if due { assert marks[i / 64] >> (i % 64) & 1 == 1 }
+                if due && w.lines[i].look & 7 >= RANK_BEACON { far += 1 } else if due { near += 1 }
+            }
+        }
+        let out = std.bytes.Bytes.new()
+        w.tell(mut a, mut out)
+    }
+    assert near > 1000 && far > 1000
+}

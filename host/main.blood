@@ -68,7 +68,9 @@ priv struct Conn {
     opened_ns: u64 = 0
     last_rx_ns: u64 = 0
     ping_sent_ns: u64 = 0
+    /// Since when next to nothing went out, though something waits, and how much did.
     unsent_since_ns: u64 = 0
+    progress: u64 = 0
     rate: FrameRate = FrameRate {}
     frag_op: u8 = 0
     frag: std.bytes.Bytes
@@ -279,6 +281,7 @@ priv fn flush_conn(
         if sent <= 0i64 { break }
         let n = sent.to_u64()
         conns[slot].tx_off += n
+        conns[slot].progress += n
         stats.bytes_tx += n
         stats.all_tx += n
     }
@@ -293,7 +296,16 @@ priv fn flush_conn(
             conns[slot].want_write = false
         }
     } else {
-        if conns[slot].unsent_since_ns == 0u64 { conns[slot].unsent_since_ns = now }
+        if conns[slot].unsent_since_ns == 0u64 || conns[slot].progress >= LEAST_PROGRESS {
+            conns[slot].unsent_since_ns = now
+            conns[slot].progress = 0
+        }
+        // Somebody who always has a little left would otherwise keep all they ever got.
+        let gone = conns[slot].tx_off
+        if gone * 2 >= conns[slot].tx.len() {
+            conns[slot].tx.consume(gone)
+            conns[slot].tx_off = 0
+        }
         if !conns[slot].want_write {
             if !poll_modify_slot(mut poller, fds, slot, true) { return false }
             conns[slot].want_write = true
@@ -1061,6 +1073,8 @@ priv fn run_server(cfg: Config)
     let running = true
     let ev_last = start_ns
     let more_accept = false
+    let more_ready = false
+    let rounds: u64 = 0
 
     println("http://${bind_ip.text()}:$bound_port/")
     if cfg.owner_made { println("owner's key: ${cfg.owner} (say /owner ${cfg.owner} in the arena)") }
@@ -1069,7 +1083,10 @@ priv fn run_server(cfg: Config)
         let now = std.sys.Clock.now()
         let next_tick_ns = tick_base_ns + (tick_step * NS_PER_SEC) / TICK_HZ
 
-        while running && now >= next_tick_ns {
+        // One step at a time, and everybody who waits is heard before the next: a step may take longer than
+        // it should, and then Hell slows down.
+        if now >= next_tick_ns && (!more_ready || rounds >= 8) {
+            rounds = 0
             if now - next_tick_ns > MAX_BEHIND_NS {
                 tick_base_ns = now
                 tick_step = 0u64
@@ -1138,7 +1155,7 @@ priv fn run_server(cfg: Config)
             }
         }
 
-        let wait_ns: u64 = if more_accept || rooms.stirred {
+        let wait_ns: u64 = if more_accept || more_ready || rooms.stirred {
             0u64
         } else {
             let cur = std.sys.Clock.now()
@@ -1151,6 +1168,8 @@ priv fn run_server(cfg: Config)
         }
         let ev_now = std.sys.Clock.now()
         ev_last = ev_now
+        more_ready = events.len() >= std.sys.Poll.batch_capacity()
+        rounds += 1
 
         for k in 0..events.len() {
             let tok = events[k].token.raw
