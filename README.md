@@ -4,7 +4,7 @@ A battle royale in Hell for one player or hundreds, in the browser, written in [
 
 **[Play it: cleto.dev/bloodroyale](https://cleto.dev/bloodroyale/)**
 
-![A titan with burning wings in a crowd of demons](docs/demo.webp)
+![A devil with a greatsword cuts down a demon, takes a burning steed, and turns into a winged Titan](docs/demo.webp)
 
 You are a small demon among thousands. Whoever you kill dissolves, and their blood flows into you. You get redder, bigger and stronger. Their dried body crumbles into voxels that stay: after an hour the battlefield is hills of the dead.
 
