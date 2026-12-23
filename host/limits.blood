@@ -5,8 +5,8 @@ pub const MAX_HEAD_BYTES: u64 = 8192
 pub const MAX_CLIENT_FRAME: u64 = 256
 pub const MAX_FRAMES_PER_SEC: u64 = 90
 /// A browser opens half a dozen at once just to load the page; seats are what is scarce.
-pub const MAX_SOCKS_PER_ADDR: u64 = 24
-pub const MAX_SEATS_PER_ADDR: u64 = 4
+pub const MAX_SOCKS_PER_ADDR: u64 = 48
+pub const MAX_SEATS_PER_ADDR: u64 = 8
 pub const MAX_UNSENT_BYTES: u64 = 65536
 pub const JOIN_COOLDOWN_NS: u64 = 3_000_000_000
 pub const HELLO_TIMEOUT_NS: u64 = 10_000_000_000

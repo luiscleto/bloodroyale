@@ -11,7 +11,7 @@ pub const MAX_GUEST_WORDS: u32 = 64
 pub const GUEST_TIMEOUT_NS: u64 = 120_000_000_000
 pub const ROOMS_PER_ADDR: u64 = 2
 /// Guests of one address who may be on their way into rooms at the same time. It takes them seconds.
-pub const GUESTS_PER_ADDR: u64 = 4
+pub const GUESTS_PER_ADDR: u64 = 8
 /// Bytes that may wait for somebody here. What is said to them beyond that is lost.
 pub const MAX_MEET_UNSENT: u64 = 262144
 pub const ARENA_LIFE_NS: u64 = 180_000_000_000

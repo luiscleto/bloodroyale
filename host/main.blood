@@ -703,7 +703,7 @@ priv fn handle_ws(
                         break
                     }
                     if !limits.try_seat(conns[slot].addr) {
-                        ws_encode_close(mut conns[slot].tx, WS_CLOSE_TRY_AGAIN, "Four players at one address is the most.")
+                        ws_encode_close(mut conns[slot].tx, WS_CLOSE_TRY_AGAIN, "${MAX_SEATS_PER_ADDR} players at one address is the most.")
                         conns[slot].closing = true
                         break
                     }
