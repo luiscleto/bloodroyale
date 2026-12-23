@@ -230,18 +230,19 @@ pub fn view_words(handle: u64, mut out: [u8]) -> u32 {
     let next = if m.rank >= royale.hell.TITAN { "godhood" } else { royale.hell.rank_name(m.rank + 1) }
     s.push("rank\t${royale.hell.rank_name(if on { v.seen[v.eye.to_u64()].rank } else { m.rank })}\n")
     s.push("blood\t${(if on { v.eye_power } else { m.power }).to_u64()}\n")
-    s.push("next\t${if on { "watching ${v.name(v.eye)}" } else { "$next at $goal" }}\n")
+    s.push("next\t${if on { "watching ${v.title_of(v.eye)}" } else { "$next at $goal" }}\n")
     s.push("title\t${if v.title_left > 0.0 { v.title.clone() } else { "" }}\n")
     s.push("sub\t${if v.title_left > 0.0 { v.sub.clone() } else { "" }}\n")
     let (relic, _) = relic_words(m.relic)
     s.push("relic\t$relic\n")
     s.push("crowd\t${v.alive} souls, ${v.players} ${if v.players == 1 { "player" } else { "players" }}\n")
-    if v.foe != royale.hell.NOBODY { s.push("foe\t${v.name(v.foe)}\n") }
+    if v.foe != royale.hell.NOBODY { s.push("foe\t${v.title_of(v.foe)}\n") }
+    if v.left > 0.0 { s.push("ending\t${v.left.to_u64()}\n") }
     for n in v.notes { s.push("${if n.mine { "mine" } else { "note" }}\t${n.text}\n") }
     for k in 0..5u64 {
         let l = v.board[k]
         if l.id == royale.hell.NOBODY { continue }
-        s.push("${if l.id == v.id { "lord-me" } else { "lord" }}\t${v.name(l.id)}\t${royale.hell.rank_name(l.rank)}\t${l.power.to_u64()}\n")
+        s.push("${if l.id == v.id { "lord-me" } else { "lord" }}\t${v.title_of(l.id)}\t${royale.hell.rank_name(l.rank)}\t${l.power.to_u64()}\t${if v.human(l.id) { "1" } else { "0" }}\n")
     }
     let b: [u8] = std.bytes.of_str(s).view_of()
     copy(b, mut out)
@@ -271,7 +272,7 @@ pub fn view_heads(handle: u64, mut out: [u8]) -> u32 {
         if x < 0.02 || x > 0.98 || y < 0.05 || y > 0.9 { continue }
         n += 1
         let whose: u32 = if player { 1 } else { 0 }
-        s.push("${(x * 10000.0).to_u64()} ${(y * 10000.0).to_u64()} ${(o.hp * 100.0).to_u64()} ${if royale.hell.is_giant(o.kind) { 7 } else { o.rank }} $whose\t${if o.kind == royale.hell.STEED { "ride it" } else { v.name(i.to_u32()) }}\n")
+        s.push("${(x * 10000.0).to_u64()} ${(y * 10000.0).to_u64()} ${(o.hp * 100.0).to_u64()} ${if royale.hell.is_giant(o.kind) { 7 } else { o.rank }} $whose\t${if o.kind == royale.hell.STEED { "ride it" } else { v.title_of(i.to_u32()) }}\n")
     }
     let b: [u8] = std.bytes.of_str(s).view_of()
     copy(b, mut out)

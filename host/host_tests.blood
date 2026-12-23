@@ -278,6 +278,7 @@ test "cli config parses all flags" {
         std.sys.Env.Test.push_arg("--owner")
         std.sys.Env.Test.push_arg("mine")
         std.sys.Env.Test.push_arg("--rooms=7")
+        std.sys.Env.Test.push_arg("--notice=9")
         std.sys.Env.Test.push_arg("--name")
         std.sys.Env.Test.push_arg("My Arena")
         let cfg = parse_config()
@@ -287,7 +288,7 @@ test "cli config parses all flags" {
         assert cfg.docs_dir == "/tmp/d"
         assert cfg.hall_path == "/tmp/h.txt"
         assert cfg.open
-        assert cfg.password == "let me in" && cfg.owner == "mine" && cfg.rooms == 7u64
+        assert cfg.password == "let me in" && cfg.owner == "mine" && cfg.rooms == 7u64 && cfg.notice == 9u64
         assert cfg.upload == 100u64
         assert cfg.name == "My Arena"
     }

@@ -143,6 +143,7 @@ fn View.move_all(mut v: View, dt: f32) {
     v.heat = v.heat * std.f32.exp(-0.16 * dt)
     v.gone = royale.hell.chase(v.gone, if (m.life == 0 || m.life == 3) && !v.watching() { 1.0 } else { 0.0 }, 2.5, dt)
     v.title_left -= dt
+    if v.left > 0.0 { v.left -= dt }
     for n in mut v.notes { n.left -= dt }
     v.notes.retain { n => n.left > 0.0 }
 }

@@ -2,7 +2,7 @@
 // talk directly, over WebRTC. It passes their first words on, and sees nothing of the game.
 const NETS = { iceServers: [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }] }
 const PATIENCE = 20000, FULL = 65536
-export const LOCKED = 4001
+export const LOCKED = 4001, REBORN = 4002
 
 function meet(url, hear, lost) {
   const s = new WebSocket(url)

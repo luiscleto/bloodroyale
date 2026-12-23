@@ -38,6 +38,8 @@ pub struct Room {
     /// Seconds since the room opened.
     clock: f32
     breath: f32
+    /// Seconds until the arena ends for a new version, or less than 0.
+    left: f32
     /// Whom the owner threw out, for whoever holds the connections to see to.
     pub thrown: Vec<u32>
 }
@@ -54,7 +56,7 @@ pub enum Door {
 }
 
 pub fn Room.new(name: str, password: str, owner_key: str) -> Room {
-    Room { name: name.clone(), password: password.clone(), owner_key: owner_key.clone(), members: [], rev: 1, clock: 0.0, breath: VOICES, thrown: [] }
+    Room { name: name.clone(), password: password.clone(), owner_key: owner_key.clone(), members: [], rev: 1, clock: 0.0, breath: VOICES, left: -1.0, thrown: [] }
 }
 
 pub fn Room.locked(r: Room) -> bool { r.password.len() > 0 }
@@ -91,6 +93,7 @@ pub fn Room.enter(mut r: Room, name: str, soul: u32, owner: bool) -> u32 {
     if at == r.members.len() { r.members.push(Member {}) }
     r.members[at] = Member { here: true, name: name.clone(), owner, soul, breathed: r.clock }
     r.rev = r.rev.wrapping_add(1)
+    if r.left > 0.0 { r.warn(at) }
     r.announce("$name ${if soul == NOBODY { "is watching" } else { "came in" }}", at.to_u32())
     at.to_u32()
 }
@@ -132,7 +135,24 @@ priv fn Room.owe(mut r: Room, to: u64, from: u32, name: str, line: str) {
     r.members[to].owed.push_str(line)
 }
 
+/// Tells everybody, and whoever still comes in, that the arena ends in `secs`.
+pub fn Room.end_in(mut r: Room, secs: u32) {
+    r.left = secs.to_f32()
+    for i in 0..r.members.len() { r.warn(i) }
+}
+
+priv fn Room.warn(mut r: Room, to: u64) {
+    if !r.members[to].here { return }
+    let secs = std.f32.max(r.left, 0.0).to_u64()
+    // Pages from before this only know the words.
+    r.owe(to, NO_MEMBER, "", "A new version comes in $secs seconds. Everybody starts over.")
+    r.members[to].owed.push_byte(M_END)
+    r.members[to].owed.push_u24_le(2)
+    r.members[to].owed.push_u16_le(secs.to_u16())
+}
+
 pub fn Room.step(mut r: Room, dt: f32) {
+    if r.left > 0.0 { r.left -= dt }
     r.clock += dt
     r.breath = std.f32.min(r.breath + dt * VOICES, VOICES)
 }

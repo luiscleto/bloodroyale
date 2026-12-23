@@ -22,6 +22,8 @@ pub const M_RIDES: u8 = 10
 pub const M_CHAT: u8 = 11
 /// Who is here, and what the reader may do about it.
 pub const M_ROOM: u8 = 12
+/// The arena ends in so many seconds, for a new version.
+pub const M_END: u8 = 13
 
 pub const P_JOIN: u8 = 1
 pub const P_WANT: u8 = 2
@@ -81,6 +83,8 @@ pub struct Viewer {
     pub id: u32
     /// The soul it sees the arena through.
     pub eye: u32
+    /// Whether they chose it themselves.
+    picked: bool
     /// Bytes a frame should stay under. 0 for no limit.
     pub budget: u64
     age: u32
@@ -98,7 +102,7 @@ pub struct Viewer {
 }
 
 pub fn Viewer.new(id: u32) -> Viewer {
-    Viewer { id, eye: id, budget: BUDGET, age: 0, cursor: 0, synced: [], told: [], marks: [], spin: 0, tells: id.to_u64() & 65535, names_rev: 0, hall_rev: 0, rides_rev: 0, zoom: 1.0 }
+    Viewer { id, eye: id, picked: false, budget: BUDGET, age: 0, cursor: 0, synced: [], told: [], marks: [], spin: 0, tells: id.to_u64() & 65535, names_rev: 0, hall_rev: 0, rides_rev: 0, zoom: 1.0 }
 }
 
 priv fn open(mut out: std.bytes.Bytes, kind: u8) -> u64 {
@@ -165,17 +169,33 @@ pub fn World.tell(w: World, mut v: Viewer, mut out: std.bytes.Bytes) {
     w.tell_ground(mut v, mut out, start)
 }
 
-/// Its own eyes while it has any. Then the pair it chose, and once those close, whoever closed them.
+/// Its own eyes while it has any. Then the pair it chose. Without a choice a human's, if there is one, and once
+/// those close, those of whoever closed them.
 fn World.open_eyes(w: World, mut v: Viewer) {
-    if v.id != NOBODY && w.souls[v.id.to_u64()].life != Life.Gone { v.eye = v.id; return }
-    if v.eye != NOBODY && v.eye != v.id && w.souls[v.eye.to_u64()].life != Life.Gone { return }
+    if v.id != NOBODY && w.souls[v.id.to_u64()].life != Life.Gone { v.eye = v.id; v.picked = false; return }
+    let open = v.eye != NOBODY && v.eye != v.id && w.souls[v.eye.to_u64()].life != Life.Gone
+    if open && (v.picked || w.souls[v.eye.to_u64()].player) { return }
+    v.picked = false
     let next = if v.eye == NOBODY { NOBODY } else { w.souls[v.eye.to_u64()].killer }
+    if next == NOBODY || !w.souls[next.to_u64()].up() || !w.souls[next.to_u64()].player {
+        let human = w.first_human()
+        if human != NOBODY { v.eye = human; return }
+        if open { return }
+    }
     if next == NOBODY || !w.souls[next.to_u64()].up() { next = w.board[0] }
     if next == NOBODY || !w.souls[next.to_u64()].up() {
         next = v.id
         for i in 0..w.souls.len() { if w.souls[i].up() { next = i.to_u32(); break } }
     }
     v.eye = next
+}
+
+/// The strongest human on their feet, or nobody.
+fn World.first_human(w: World) -> u32 {
+    let best = NOBODY
+    let most: f32 = -1.0
+    for i in 0..w.souls.len() { if w.souls[i].player && w.souls[i].up() && w.souls[i].power > most { most = w.souls[i].power; best = i.to_u32() } }
+    best
 }
 
 /// Whoever is worth watching: players first, then the strongest demons, then the behemoths.
@@ -210,6 +230,7 @@ pub fn World.listen(mut w: World, mut v: Viewer, packet: [u8]) {
             if n == 0 { return }
             let at: Option<u64> = .None
             for k in 0..n { if all[k] == v.eye { at = .Some(k) } }
+            v.picked = true
             v.eye = if at is .Some(k) { all[(k + (if packet[1] == 0 { n - 1 } else { 1 })) % n] } else { all[0] }
         }
         P_JOIN => {

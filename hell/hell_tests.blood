@@ -566,3 +566,56 @@ test "whoever goes silent stops, and carries on when heard again" {
     w.step()
     assert w.souls[i].held == 1 && w.souls[i].want.mx > 0.5
 }
+
+test "whoever watches sees a human first, until they choose" {
+    let w = World.new(4, 700)
+    let v = Viewer.new(NOBODY)
+    let out = std.bytes.Bytes.new()
+    for _ in 0..60u64 { w.step() }
+    w.tell(mut v, mut out)
+    // Nobody is here yet, so a demon has to do.
+    assert v.eye != NOBODY && !w.souls[v.eye.to_u64()].player
+    let ann = w.join("Ann") ?? 0
+    for _ in 0..60u64 { w.step(); w.souls[ann.to_u64()].hp = 100000.0 }
+    assert w.souls[ann.to_u64()].up()
+    w.tell(mut v, mut out)
+    assert v.eye == ann
+    // Their own choice stands.
+    w.listen(mut v, [P_LOOK, 1])
+    let chosen = v.eye
+    assert chosen != ann
+    w.tell(mut v, mut out)
+    assert v.eye == chosen
+    // Once that one is gone, back to the human.
+    w.souls[chosen.to_u64()].life = Life.Gone
+    w.tell(mut v, mut out)
+    assert v.eye == ann
+}
+
+/// The seconds a frame says are left, or 0.
+fn warned(b: [u8]) -> u32 {
+    let at: u64 = 0
+    while at + 4 <= b.len() {
+        if b[at] == M_END { return u16_at(b, at + 4).to_u32() }
+        at += 4 + u24_at(b, at + 1).to_u64()
+    }
+    0
+}
+
+test "everybody hears that the arena ends, and whoever comes in late too" {
+    let r = Room.new("Pit", "", "")
+    let a = r.enter("Ann", 1, false)
+    let out = std.bytes.Bytes.new()
+    r.tell(a, mut out)
+    assert warned(out.view_of()) == 0
+    r.end_in(60)
+    out.clear()
+    r.tell(a, mut out)
+    assert warned(out.view_of()) == 60
+    for _ in 0..300u64 { r.step(TICK) }
+    let b = r.enter("Bea", 2, false)
+    out.clear()
+    r.tell(b, mut out)
+    let left = warned(out.view_of())
+    assert left >= 49 && left <= 50
+}

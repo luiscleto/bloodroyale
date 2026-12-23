@@ -71,6 +71,12 @@ it has seen (`P_SEEN`), and `host/pace.blood` keeps a player from falling more t
 delay: smaller frames first, which means fewer far demons, then fewer frames, but never none until the line is dead. A page that never says it is told everything.
 Whoever isn't heard for half a second lets go of all buttons.
 
+## Making way
+
+`SIGUSR1` starts a countdown: `M_END` tells pages, and a line of chat tells those from before it. At the end players get close
+code 4002, and the server exits. The page then waits until `arena.json` answers, reloads if the server handed it out, and goes
+back in the way it was. Blood isn't carried over, only the Hall of Gods.
+
 ## Rooms
 
 A server is also a meeting place (`host/rooms.blood`, `docs/rooms.js`). Lines of text go over `/rooms`:
@@ -114,7 +120,7 @@ are sent. The tests hold the two memories equal, bit for bit. Change `VERSION` i
 Tell each viewer every second tick. Skipping a viewer whose socket is behind is always safe: `Viewer`
 remembers what it still owes them.
 
-A viewer has an `id`, the soul it plays, and an `eye`, the soul it sees through. `World.tell` centres everything on
+A viewer has an `id`, the soul it plays, and an `eye`, the soul it sees through. Without a choice of its own it sees through a human before any demon. `World.tell` centres everything on
 the eye. Every soul is written down once a tick for all viewers, in `World.lines`.
 
 `years SOULS MINUTES novice` plays beginners who only know the axe. At 2,500 souls their lives last about 25

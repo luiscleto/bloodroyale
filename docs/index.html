@@ -91,6 +91,7 @@ dialog .row { margin: 16px 0 0 } dialog form { display: block; max-width: none; 
 #side { position: absolute; left: max(16px, env(safe-area-inset-left)); top: max(16px, env(safe-area-inset-top)); width: 230px }
 #lords { list-style: none; padding: 0; font-size: 12px }
 #lords li { display: flex; justify-content: space-between; padding: 1px 0 }
+#lords .human { color: #9fe6ff }
 #lords .lord-me { color: #fff; font-weight: 700 }
 #lords .Horror, #lords .Titan, #lords .God { color: #ff5a45 }
 #notes { margin-top: 14px; font-size: 12px } #notes p { padding: 1px 0 } #notes .mine { color: #ff6a52 }
@@ -100,6 +101,7 @@ dialog .row { margin: 16px 0 0 } dialog form { display: block; max-width: none; 
 #sub { font-size: 15px; margin-top: 8px }
 #prayer { position: absolute; left: 50%; top: 12%; width: min(420px, 60vw); transform: translateX(-50%); display: none }
 .praying #prayer { display: block } #prayer i { background: linear-gradient(#ffd27a, #e05a14); transform: scaleX(var(--rite)) }
+#ending { position: absolute; left: 50%; bottom: calc(max(18px, env(safe-area-inset-bottom)) + 190px); transform: translateX(-50%); width: max-content; max-width: min(460px, 60vw); padding: 6px 12px; background: #0b0203d0; border: 1px solid #a8701c; color: #ffc65c; font-size: 13px; text-align: center }
 #foebox { position: absolute; left: 50%; top: 14px; width: min(560px, 46vw); transform: translateX(-50%); text-align: center; display: none }
 #foebox .bar { height: 9px } #foebox i { background: linear-gradient(#ffb04a, #b0280c); transform: scaleX(var(--foe)) }
 #foe { color: #ffc65c; text-shadow: 0 0 18px #000, 0 2px 0 #2a0505; font-size: clamp(16px, 2.4vw, 28px) }
@@ -114,6 +116,7 @@ dialog .row { margin: 16px 0 0 } dialog form { display: block; max-width: none; 
 #heads .player b { color: #fff; font-weight: 700 }
 #heads .r4 b, #heads .r5 b, #heads .r6 b { color: #ff5a45; font: 17px/1 Anton, Impact, sans-serif; text-transform: uppercase }
 #heads .r7 b { color: #ffc65c; font: 22px/1 Anton, Impact, sans-serif; text-transform: uppercase }
+#heads .player b { color: #9fe6ff }
 #heads i { position: absolute; bottom: 0; left: -26px; width: 52px; height: 3px; background: linear-gradient(90deg, var(--red) calc(var(--hp) * 100%), #000a 0) }
 #watch { position: fixed; left: 50%; bottom: calc(max(18px, env(safe-area-inset-bottom)) + 92px); transform: translateX(-50%); display: none; gap: 10px; align-items: center; justify-content: center; flex-wrap: wrap; width: min(460px, calc(100vw - 24px)); text-align: center; z-index: 1 }
 [data-state=play][data-watch="1"] #watch, [data-state=play][data-watch="2"] #watch { display: flex }
@@ -171,6 +174,7 @@ dialog p { margin: 10px 0 16px; color: var(--dim) }
   <div id="aim"></div>
   <div id="side"><ol id="lords"></ol><div id="notes" role="log"></div></div>
   <canvas id="map" width="160" height="160"></canvas><div id="crowd"></div>
+  <div id="ending" role="status" hidden></div>
   <div id="foebox"><div id="foe" class="big"></div><div class="bar"><i></i></div></div>
   <div id="prayer"><div class="bar"><i></i></div></div>
   <div id="shout"><div id="title" class="big"></div><div id="sub"></div></div>

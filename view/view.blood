@@ -106,6 +106,8 @@ struct View {
     alive: u32, players: u32
     notes: Vec<Note>
     title: str, sub: str, title_left: f32
+    /// Seconds until the arena ends for a new version, or less than 0.
+    left: f32
     bits: Vec<Bit>
     waves: Vec<Slash>
     rings: Vec<Ring>
@@ -128,7 +130,7 @@ struct Cue { sound: f32, gain: f32, pan: f32, rate: f32 }
 
 fn View.new(seed: u64) -> View {
     View {
-        ready: false, id: 0, eye: 0, eye_power: 0.0, seed: 0, souls: 0
+        ready: false, id: 0, eye: 0, eye_power: 0.0, left: -1.0, seed: 0, souls: 0
         ground: royale.hell.Ground { seed: 0, base: [], top: [], kind: [], dirty: [], marked: [] }
         wet: [], stale: [], peak: [], queue: [], drying: 0, seen: [], told: [], me: Me {}, sent: [Sent {}; 64], seq: 0, owed: 0.0
         want: royale.hell.Want {}, pressed: 0, time: 0.0, tide: 0.0, rite: 0.0, glory: -1.0, priest: royale.hell.NOBODY, tick: 0
@@ -154,6 +156,12 @@ fn View.name(v: View, id: u32) -> str {
     if i >= v.names.len() { return "the tide" }
     if v.names[i].len() > 0 { v.names[i].clone() } else { royale.hell.soul_name(v.seed, id, v.souls) }
 }
+
+/// Whether a person plays it. Only they have names of their own.
+fn View.human(v: View, id: u32) -> bool { id.to_u64() < v.names.len() && v.names[id.to_u64()].len() > 0 }
+
+/// A name, and what a person is among demons.
+fn View.title_of(v: View, id: u32) -> str { if id != v.id && v.human(id) { "${v.name(id)} the human" } else { v.name(id) } }
 
 fn View.say(mut v: View, move title: str, move sub: str, secs: f32) {
     v.title = move title
@@ -196,6 +204,7 @@ fn View.heard(mut v: View, frame: [u8]) {
             royale.hell.M_NAMES => v.read_names(body)
             royale.hell.M_CHAT => v.read_chat(body)
             royale.hell.M_ROOM => v.read_room(body)
+            royale.hell.M_END => v.left = royale.hell.u16_at(body, 0).to_f32()
             royale.hell.M_HALL => v.hall = std.bytes.to_str(body) ?? ""
             royale.hell.M_SHOTS => {
                 v.shots.clear()
@@ -345,7 +354,7 @@ priv fn View.snap(mut v: View, b: [u8]) {
     let priest = royale.hell.u32_at(b, 22)
     if priest != v.priest {
         if priest != royale.hell.NOBODY {
-            if priest == v.id { v.say("hold the altar", "66 seconds. everything is coming for you", 6.0) } else { v.say("${v.name(priest)} is praying", "at the altar. do not let it finish", 6.0) }
+            if priest == v.id { v.say("hold the altar", "66 seconds. everything is coming for you", 6.0) } else { v.say("${v.title_of(priest)} is praying", "at the altar. do not let it finish", 6.0) }
             v.cue(14, 1.0, 0.0, 0.7)
         } else if v.glory < 0.0 && v.priest != royale.hell.NOBODY { v.say("the rite is broken", "the sea falls back", 4.0) }
         v.priest = priest
@@ -445,7 +454,7 @@ priv fn View.compare(mut v: View, was: Me) {
     }
     if m.life == 3 && was.life == 2 {
         v.cue(18, 1.0, 0.0, 1.0)
-        v.say(if m.killer == royale.hell.NOBODY { "drowned" } else { "${v.name(m.killer)} drank you" }, "${royale.hell.rank_name(was.rank)}, ${was.kills} kills, ${was.best.to_u64()} blood at your best", 4.0)
+        v.say(if m.killer == royale.hell.NOBODY { "drowned" } else { "${v.title_of(m.killer)} drank you" }, "${royale.hell.rank_name(was.rank)}, ${was.kills} kills, ${was.best.to_u64()} blood at your best", 4.0)
     }
     if m.life == 1 && was.life != 1 { v.cam.yaw = m.body.yaw }
     if was.life == 0 { return }
@@ -576,15 +585,15 @@ priv fn View.happen(mut v: View, b: [u8]) {
             v.puddle(x, y, 1.1 * g + 0.5, 210)
             v.gibs(x, y, z + g, g)
             if o.to_u64() < v.seen.len() && royale.hell.is_giant(v.seen[o.to_u64()].kind) {
-                let (first, _) = halves(v.name(o)); v.say("$first is dead", "${v.name(a)} brought it down", 5.0)
+                let (first, _) = halves(v.title_of(o)); v.say("$first is dead", "${v.title_of(a)} brought it down", 5.0)
                 v.hear_at(15, x, y, 1.0, 0.5)
                 v.bolt = 1.0
                 v.shake = 1.0
             }
             v.heat = std.f32.min(v.heat + (if mine { 0.14 } else { 0.03 }), 1.0)
-            if mine && f > 6.0 { v.note("you killed ${v.name(o)}, worth ${f.to_u64()}", true) }
+            if mine && f > 6.0 { v.note("you killed ${v.title_of(o)}, worth ${f.to_u64()}", true) }
             else if f >= royale.hell.RANK_AT[4] || (o < 65535 && a < 65535 && o != v.id && a.to_u64() < v.names.len() && o.to_u64() < v.names.len() && v.names[a.to_u64()].len() > 0 && v.names[o.to_u64()].len() > 0) {
-                v.note("${v.name(a)} killed ${v.name(o)}, worth ${f.to_u64()}", false)
+                v.note("${v.title_of(a)} killed ${v.title_of(o)}, worth ${f.to_u64()}", false)
             }
         }
         royale.hell.E_DRINK => {
@@ -597,9 +606,9 @@ priv fn View.happen(mut v: View, b: [u8]) {
             v.rings.push(Ring { x, y, z: z + 0.3, r: 7.0 + 4.0 * f, left: 0.9, secs: 0.9, r_: 3.2, g_: 0.25, b_: 0.1 })
             v.puddle(x, y, 3.0 + f, 255)
             if mine { v.shake = 0.8 }
-            if f >= 6.0 { v.cue(17, 1.0, 0.0, 1.0); v.say("${v.name(a)} is the Blood God", "bow", 14.0); v.shake = 1.0 }
-            else if f >= 5.0 && !mine { v.note("${v.name(a)} is a Titan now", false); v.hear_at(15, x, y, 1.0, 0.8) }
-            else if f >= 4.0 && !mine { v.note("${v.name(a)} is a Horror now", false) }
+            if f >= 6.0 { v.cue(17, 1.0, 0.0, 1.0); v.say("${v.title_of(a)} is the Blood God", "bow", 14.0); v.shake = 1.0 }
+            else if f >= 5.0 && !mine { v.note("${v.title_of(a)} is a Titan now", false); v.hear_at(15, x, y, 1.0, 0.8) }
+            else if f >= 4.0 && !mine { v.note("${v.title_of(a)} is a Horror now", false) }
         }
         royale.hell.E_WAVE => {
             v.hear_at(9, x, y, if mine { 0.9 } else { 0.55 }, 1.5 / std.f32.sqrt(std.f32.max(g, 0.6)))
@@ -629,8 +638,8 @@ priv fn View.happen(mut v: View, b: [u8]) {
             v.hear_at(12, x, y, 1.0, 0.8)
             v.splash(x, y, z + g, 200, 13.0, 0.2)
             v.rings.push(Ring { x, y, z: z + g, r: 14.0, left: 0.8, secs: 0.8, r_: 4.0, g_: 0.5, b_: 0.3 })
-            if mine { v.note("your nail tore ${f.to_u64()} blood out of ${v.name(o)}", true) }
-            if o == v.id { v.say("nailed", "${v.name(a)} tore ${f.to_u64()} blood out of you", 3.5); v.shake = 1.0 }
+            if mine { v.note("your nail tore ${f.to_u64()} blood out of ${v.title_of(o)}", true) }
+            if o == v.id { v.say("nailed", "${v.title_of(a)} tore ${f.to_u64()} blood out of you", 3.5); v.shake = 1.0 }
         }
         royale.hell.E_MOUNT => { v.hear_at(21, x, y, 0.8, 1.1); v.sparks(x, y, z + g, 40) }
         royale.hell.E_BROKEN => {
@@ -656,11 +665,11 @@ priv fn View.happen(mut v: View, b: [u8]) {
             v.shake = std.f32.min(v.shake + std.f32.max(1.0 - d / 70.0, 0.0), 1.0)
         }
         royale.hell.E_ARRIVE => {
-            let (first, last) = halves(v.name(a))
+            let (first, last) = halves(v.title_of(a))
             let (m, _) = v.here()
             let d = std.f32.sqrt((m.x - x) * (m.x - x) + (m.y - y) * (m.y - y))
             // Near, it is all there is. Far, it is news.
-            if d < 110.0 { v.say(first, "$last, has climbed out of the ground", 4.0) } else { v.note("${v.name(a)} has climbed out of the ground", false) }
+            if d < 110.0 { v.say(first, "$last, has climbed out of the ground", 4.0) } else { v.note("${v.title_of(a)} has climbed out of the ground", false) }
             v.bolt = 1.0
             v.cue(15, if d < 110.0 { 0.9 } else { 0.4 }, 0.0, 0.55)
             v.rubble(x, y, z, 260, 14.0)

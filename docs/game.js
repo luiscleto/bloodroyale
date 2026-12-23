@@ -3,7 +3,7 @@ import { wake, text } from './blood.js'
 import { painter } from './paint.js'
 import { hands } from './hands.js'
 import { ears } from './ears.js'
-import { host, visit, LOCKED } from './rooms.js'
+import { host, visit, LOCKED, REBORN } from './rooms.js'
 
 const $ = s => document.querySelector(s), ask = new URLSearchParams(location.search)
 const phone = matchMedia('(pointer: coarse)').matches
@@ -58,7 +58,7 @@ const SPEAKS = 5
 let asked = -1e9
 // Somebody else at this address was quicker. That passes by itself.
 const SOON = /^Wait three/
-function far(where, first, retry) {
+function far(where, first, retry, again) {
   const s = new WebSocket(address(where))
   s.binaryType = 'arraybuffer'
   let open = false, closed = false, missed = 0
@@ -74,7 +74,7 @@ function far(where, first, retry) {
     const v = new DataView(e.data)
     for (let o = 0; o + 8 <= b.length; o += 4 + (b[o + 1] | b[o + 2] << 8 | b[o + 3] << 16)) if (b[o] === 2) { seen.setUint32(1, v.getUint32(o + 4, true), true); if (s.bufferedAmount < 256) s.send(seen); break }
   }
-  s.onclose = e => { if (!closed && (e.code === LOCKED || SOON.test(e.reason))) { closed = true; home(); retry(e.reason) } else if (!closed) { fail(e.reason || (open ? 'The arena is gone.' : `Nobody answers at ${where}.`)); home() } }
+  s.onclose = e => { if (!closed && open && (e.code === REBORN || ending || performance.now() < reborn_)) { closed = true; again() } else if (!closed && (e.code === LOCKED || SOON.test(e.reason))) { closed = true; home(); retry(e.reason) } else if (!closed) { fail(e.reason || (open ? 'The arena is gone.' : `Nobody answers at ${where}.`)); home() } }
   return { kind: 'far', say: m => {
     if (s.readyState !== 1) return
     // A stuck line gets the newest want, and every button that was pushed, but not all the wants in between.
@@ -113,6 +113,7 @@ const first = (watch, password) => { const name = $('#name').value.trim(); retur
 
 // Nowhere is an arena of one's own.
 async function descend(where, watch, password, tries = 0) {
+  waiting++
   begin()
   if (!where) { if (!watch) arena.say(join($('#name').value.trim())); return dive() }
   const { room, at, meeting } = place(where)
@@ -122,14 +123,35 @@ async function descend(where, watch, password, tries = 0) {
   take(() => far(at, first(watch, password), async why => {
     if (SOON.test(why)) { if (tries > 4) return fail(why); status('waiting for a turn...'); await sleep(500 + Math.random() * 2500); return state === 'menu' && descend(where, watch, password, tries + 1) }
     const p = await password_(why); if (p) descend(where, watch, p)
-  }))
+  }, () => reborn(at, said[34] === 2, password)))
   status('')
   location.hash = `arena=${at}`
   dive()
 }
 
+// The arena made way for a new version. Waits for it, and goes back in. A server's own page is new as well.
+let reborn_ = 0, waiting = 0
+async function reborn(at, watch, password) {
+  const turn = ++waiting
+  ending = ''; reborn_ = performance.now() + 60000
+  home(); status('A new version is starting. You rejoin automatically...')
+  // Not everybody at once.
+  await sleep(4000 + Math.random() * 3000)
+  for (let k = 0; k < 60 && turn === waiting && state === 'menu'; k++) {
+    if ((await ask1(`${site(at)}/arena.json`))?.most) {
+      if (turn !== waiting || state !== 'menu') return
+      if (at !== location.host) return descend(at, watch, password)
+      sessionStorage.royaleBack = JSON.stringify({ at, watch, password, by: Date.now() + 60000 })
+      return location.reload()
+    }
+    await sleep(1500 + Math.random() * 1000)
+  }
+  if (turn === waiting && state === 'menu') { status(''); fail('The arena has not come back. Try again later.') }
+}
+
 let going = null
 async function enter(code, meeting, watch, password, tries = 0) {
+  waiting++
   if (!meeting) return fail('Rooms need a meeting place, and this page has none.')
   going?.close()
   status(`knocking at ${code}...`)
@@ -293,6 +315,7 @@ document.querySelectorAll('[data-say]').forEach(e => { e.onclick = () => ask_(+e
 // Pictures
 // --------
 const stats = { arena: 0, frame: 16, view: 0 }
+let ending = ''
 let quality = +(ask.get('quality') ?? localStorage.royaleQuality ?? (phone ? .45 : 1)), sure = 0, last = performance.now(), owed = 0, tilesDue = true, words = '', heads = [], beat = 0
 const fixed = ask.has('quality'), said = new Float32Array(104)
 
@@ -367,15 +390,19 @@ function hud(t) {
   if (now !== words) {
     words = now
     const notes = [], lords = []
+    ending = ''
     for (const line of now.split('\n')) {
       const [k, ...v] = line.split('\t')
       if (el[k]) put(el[k], v[0])
+      else if (k === 'ending') ending = v[0]
       else if (k === 'note' || k === 'mine') notes.push([k, v[0]])
       else if (k.startsWith('lord')) lords.push([k, ...v])
     }
     $('#title').parentElement.classList.toggle('up', !!el.title.textContent)
+    $('#ending').hidden = !ending
+    if (ending) put($('#ending'), `New version in ${Math.floor(ending / 60)}:${String(ending % 60).padStart(2, '0')}. Everybody starts over, and you rejoin automatically.`)
     fill($('#notes'), notes, ([k, s]) => { const p = document.createElement('p'); p.className = k; p.textContent = s; return p })
-    fill($('#lords'), lords, ([k, n, r, p]) => { const li = document.createElement('li'); li.className = `${k} ${r}`; for (const s of [n, p]) { const i = document.createElement('span'); i.textContent = s; li.append(i) } return li })
+    fill($('#lords'), lords, ([k, n, r, p, human]) => { const li = document.createElement('li'); li.className = `${k} ${r}${+human ? ' human' : ''}`; for (const s of [n, p]) { const i = document.createElement('span'); i.textContent = s; li.append(i) } return li })
   }
   names()
   company()
@@ -438,4 +465,11 @@ home()
 if (wanted || invited) history.replaceState(null, '', link)
 requestAnimationFrame(frame)
 ask1('arena.json').then(a => { here = a?.most ? a : null; if (here) { if (!wanted && !invited) $('#where').value = location.host } list() })
+const back = JSON.parse(sessionStorage.royaleBack ?? 'null')
+delete sessionStorage.royaleBack
+if (back && back.by > Date.now()) {
+  descend(back.at, back.watch, back.password)
+  // A browser keeps a new page silent until it is touched.
+  for (const k of ['pointerdown', 'keydown']) addEventListener(k, () => sound.start(), { once: true })
+}
 globalThis.royale = { stats, said, get arena() { return arena }, get state() { return state }, b, get view() { return view }, R, paint }

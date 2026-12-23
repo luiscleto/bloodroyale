@@ -87,10 +87,13 @@ blood build royale.host.main --release -o bloodroyale    # the server
 | `--password` | none | whoever joins must know it |
 | `--owner` | made up at each start | the owner's key. Say `/owner KEY` in the arena's chat to be able to throw people out |
 | `--rooms` | 200 | how many rooms in other people's browsers to list and introduce people to. 0 for none |
+| `--notice` | 60 | seconds of warning before it makes way for a new version |
 | `--hall` | hall.txt | where the gods are remembered |
 | `--docs` | docs | the page to serve |
 
 Put the password and the key in `ROYALE_PASSWORD` and `ROYALE_OWNER` instead if others use the machine: they can read a command line.
+
+To update it without cutting anybody off, send it `SIGUSR1`. Players see a countdown, then the server ends, and their pages wait for the new one and go back in. With nobody in, it ends at once. Whatever runs it should start the new version within two minutes.
 
 To let friends in without opening a port or paying for anything, put a tunnel in front:
 
