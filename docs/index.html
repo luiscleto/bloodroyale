@@ -111,6 +111,8 @@ dialog .row { margin: 16px 0 0 } dialog form { display: block; max-width: none; 
 [data-ride="1"] #ride { animation: beg .5s infinite alternate } @keyframes beg { to { background: #a8701c; color: #fff } }
 #steed { display: none } [data-ride="2"] #steed { display: block } #steed i { background: linear-gradient(#ffb04a, #b0480c); transform: scaleX(var(--steed)) }
 #aim { position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2px; border-radius: 50%; background: var(--bone); opacity: .75 }
+/* Where the last blow came from. */
+#from { position: absolute; left: 50%; top: 50%; width: min(52vmin, 340px); aspect-ratio: 1; border-radius: 50%; border: 7px solid #ff2a1c; box-sizing: border-box; transform: translate(-50%, -50%) rotate(var(--from)); opacity: var(--struck); clip-path: polygon(50% 50%, 22% 0, 78% 0); filter: drop-shadow(0 0 6px #ff2a1c) }
 #heads div { position: absolute; left: 0; top: 0; font-size: 11px; width: 0 }
 #heads b { position: absolute; bottom: 6px; transform: translateX(-50%); white-space: nowrap; font-weight: 400; color: #e0b8a8 }
 #heads .player b { color: #fff; font-weight: 700 }
@@ -174,7 +176,7 @@ dialog p { margin: 10px 0 16px; color: var(--dim) }
 <canvas id="hell"></canvas>
 <div id="hud">
   <div id="heads"></div>
-  <div id="aim"></div>
+  <div id="aim"></div><div id="from"></div>
   <div id="side"><ol id="lords"></ol><div id="notes" role="log"></div></div>
   <canvas id="map" width="160" height="160"></canvas><div id="crowd"></div>
   <div id="ending" role="status" hidden></div>

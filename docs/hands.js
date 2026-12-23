@@ -42,7 +42,8 @@ export function hands(canvas, thumbs, playing) {
       if (r > 1) { dx /= r; dy /= r }
       stick = r < .15 ? [0, 0] : [dx, -dy]
       knob.style.transform = `translate(${dx * 38}px,${dy * 38}px)`
-    } else { turn += (e.clientX - t.x) * .0068; look -= (e.clientY - t.y) * .005 }
+    } else { const dx = e.clientX - t.x; turn += dx * .0078 * (1 + Math.min(Math.abs(dx) / 24, 1) * .8); // a flick turns further than a drag
+      look -= (e.clientY - t.y) * .005 }
     t.x = e.clientX; t.y = e.clientY
   })
   const up = e => {

@@ -47,7 +47,7 @@ pub fn view_frame(handle: u64, now: [f32], mut uni: [f32], mut land: [f32], mut 
     let dt = std.f32.clamp(now[0], 0.001, 0.1)
     let part = std.f32.clamp(now[1], 0.0, 1.0)
     v.quality = std.f32.clamp(now[4], 0.0, 1.0)
-    v.play(dt, now[5..11])
+    v.play(dt, now[5..std.num.min(now.len(), 12)])
     v.move_all(dt)
     v.move_bits(dt)
     v.dry()
@@ -111,6 +111,9 @@ pub fn view_frame(handle: u64, now: [f32], mut uni: [f32], mut land: [f32], mut 
     said[31] = if v.foe != royale.hell.NOBODY { v.seen[v.foe.to_u64()].hp } else { -1.0 }
     said[32] = if m.mount != royale.hell.NOBODY { v.seen[m.mount.to_u64()].hp } else { 0.0 }
     said[33] = m.streak.to_f32()
+    // Clockwise from straight ahead.
+    said[35] = -royale.hell.turn(v.cam.yaw, v.from)
+    said[36] = if m.life == 2 { v.struck } else { 0.0 }
     // 1 for the dead who watch, 2 for those who only came to watch.
     said[34] = if v.id == royale.hell.NOBODY { 2.0 } else if m.life == 0 { 1.0 } else { 0.0 }
 }

@@ -619,3 +619,42 @@ test "everybody hears that the arena ends, and whoever comes in late too" {
     let left = warned(out.view_of())
     assert left >= 49 && left <= 50
 }
+
+test "two minds at most go for one small person, and the great don't stoop" {
+    let w = World.new(11, 900)
+    let id = w.join("Ann") ?? 0
+    let i = id.to_u64()
+    for _ in 0..60u64 { w.step() }
+    // Devil, so that her equals notice her, on open ground among everybody.
+    let most: u8 = 0
+    for t in 0..900u64 {
+        w.souls[i].rank = DEVIL
+        w.souls[i].power = 40.0
+        w.souls[i].hp = 100000.0
+        w.souls[i].guard = 0.0
+        w.step()
+        if t > 60 { most = std.num.max(most, w.souls[i].hunters) }
+    }
+    // A few may choose her in the same instant.
+    assert most >= 1 && most <= HUNTERS + 3
+    let titan = Soul { rank: TITAN }
+    let ann = Soul { player: true, rank: TYRANT }
+    assert titan.overlooks(ann, id)
+    ann.rank = HORROR
+    assert !titan.overlooks(ann, id)
+}
+
+test "somebody who dies rises with a little of what they had" {
+    let w = World.new(4, 300)
+    let id = w.join("Ann") ?? 0
+    let i = id.to_u64()
+    for _ in 0..60u64 { w.step() }
+    assert w.souls[i].power < 1.0
+    w.souls[i].power = 70.0
+    w.kill(i, NOBODY)
+    for _ in 0..120u64 { w.step() }
+    w.call(id)
+    for _ in 0..60u64 { w.step() }
+    assert w.souls[i].up() && w.souls[i].power > 10.0 && w.souls[i].power < 16.0 && w.souls[i].rank == MONSTER
+    assert kept_of(100000.0) < RANK_AT[2]
+}

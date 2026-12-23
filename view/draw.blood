@@ -28,7 +28,7 @@ const SUN: [f32; 3] = [0.5298, -0.3885, 0.7539]
 
 fn View.play(mut v: View, dt: f32, stick: [f32]) {
     v.clock += dt
-    // stick: move right, move forward, turn, look up, buttons, zoom
+    // stick: move right, move forward, turn, look up, buttons, zoom, and whether to help with aiming
     v.cam.yaw = std.f32.rem_euclid(v.cam.yaw - stick[2], std.f32.TAU)
     v.cam.pitch = std.f32.clamp(v.cam.pitch + stick[3], -1.25, 0.55)
     v.cam.far = std.f32.clamp(v.cam.far * (1.0 + stick[5]), 0.6, 2.0)
@@ -40,6 +40,49 @@ fn View.play(mut v: View, dt: f32, stick: [f32]) {
     v.pressed = v.pressed | buttons
     let throw = 5.0 + 29.0 * std.f32.clamp((v.cam.pitch + 0.9) / 1.0, 0.0, 1.0)
     v.want = royale.hell.Want { mx: mx / long, my: my / long, yaw: v.cam.yaw, far: throw, buttons }
+    if stick.len() > 6 && stick[6] > 0.0 && v.me.life == 2 { v.help(dt, stick, buttons) }
+}
+
+/// For thumbs: a blow goes to whoever is near, and the view follows it. Running to one side turns the view too,
+/// so one thumb is enough to get about. Whoever looks round by themselves is left alone.
+fn View.help(mut v: View, dt: f32, stick: [f32], buttons: u8) {
+    v.unlooked = if std.f32.abs(stick[2]) + std.f32.abs(stick[3]) > 0.0005 { 0.0 } else { v.unlooked + dt }
+    let free = v.unlooked > 0.35
+    if buttons & (royale.hell.B_SWING | royale.hell.B_WAVE) == 0 {
+        v.mark = royale.hell.NOBODY
+        if free && std.f32.abs(stick[0]) > 0.25 { v.cam.yaw = std.f32.rem_euclid(v.cam.yaw - stick[0] * 1.5 * dt, std.f32.TAU) }
+        return
+    }
+    v.mark = v.nearest_foe(buttons & royale.hell.B_SWING == 0)
+    if v.mark == royale.hell.NOBODY { return }
+    let o = v.seen[v.mark.to_u64()]
+    v.want.yaw = std.f32.rem_euclid(royale.hell.bearing(o.y - v.me.body.y, o.x - v.me.body.x), std.f32.TAU)
+    if free { v.cam.yaw = std.f32.rem_euclid(v.cam.yaw + royale.hell.turn(v.cam.yaw, v.want.yaw) * (1.0 - std.f32.exp(-2.4 * dt)), std.f32.TAU) }
+}
+
+/// Whom a blow is meant for: close, in view rather than behind, and the same as before if it can be. A wave
+/// goes further, but only to somebody ahead.
+fn View.nearest_foe(v: View, wave: bool) -> u32 {
+    let m = v.me
+    let reach = if wave { 8.0 + 7.5 * m.scale } else { (royale.hell.reach_of(m.scale) + 1.6) * (if m.mount != royale.hell.NOBODY { 1.35 } else { 1.0 }) }
+    let best = royale.hell.NOBODY
+    let least: f32 = 1000000.0
+    for i in 0..v.seen.len() {
+        let o = v.seen[i]
+        let id = i.to_u32()
+        if !o.known || id == v.id || id == m.mount || o.act == royale.hell.DEATH || o.rider != royale.hell.NOBODY { continue }
+        // A broken steed is for riding.
+        if o.kind == royale.hell.STEED && o.act == royale.hell.STUN { continue }
+        let gap = royale.hell.far(m.body, royale.hell.Body { x: o.x, y: o.y }) - royale.hell.girth_of(o.scale)
+        if gap > reach || std.f32.abs(o.z - m.body.z) > 1.5 + 2.2 * std.f32.max(m.scale, o.scale) { continue }
+        let off = std.f32.abs(royale.hell.turn(v.cam.yaw, royale.hell.bearing(o.y - m.body.y, o.x - m.body.x)))
+        if off > (if wave { 0.6 } else { 2.7 }) { continue }
+        let cost = gap + off * (if wave { 20.0 } else { 1.6 }) - (if id == v.mark { 1.5 } else { 0.0 })
+        // Nobody picks a fight with a giant by accident.
+        if o.scale > 2.2 * m.scale { cost += 4.0 }
+        if cost < least { least = cost; best = id }
+    }
+    best
 }
 
 /// One step of the player's own body, thirty times a second, and the packet that says so.
@@ -134,6 +177,7 @@ fn View.move_all(mut v: View, dt: f32) {
     m.flash = std.f32.max(m.flash - 5.0 * dt, 0.0)
     v.me = m
     v.hurt = v.hurt * std.f32.exp(-2.6 * dt)
+    v.struck = v.struck * std.f32.exp(-1.8 * dt)
     v.rage = royale.hell.chase(v.rage, if m.act == royale.hell.CHARGE { 0.85 } else if m.frenzy > 0.0 { 0.28 } else if m.act == royale.hell.DASH { 0.5 } else { 0.0 }, 7.0, dt)
     v.punch = v.punch * std.f32.exp(-9.0 * dt)
     v.bolt = v.bolt * std.f32.exp(-4.0 * dt)

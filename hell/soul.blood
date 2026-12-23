@@ -141,6 +141,15 @@ pub const RANK_BEACON: u8 = HORROR
 /// The part of a dead demon's blood that nobody gets: a quarter, and most of it for a titan's.
 pub fn tithe_of(power: f32) -> f32 { 0.22 + 0.58 * power / (power + 220.0) }
 
+/// How much of a blow a person feels. Demons nobody plays don't tire, don't miss and don't hold a phone.
+pub fn ward_of(rank: u8) -> f32 { match rank { 0 => 0.3, 1 => 0.32, 2 => 0.35, 3 => 0.42, 4 => 0.55, _ => 0.8 } }
+
+/// Minds that may go for one person at a time, until they are a Horror and all of Hell may.
+pub const HUNTERS: u8 = 2
+
+/// What somebody who died with this much blood rises with: enough to matter, not enough to be noticed.
+pub fn kept_of(power: f32) -> f32 { std.f32.min(power * 0.2, 24.0) }
+
 /// Blood a demon burns every second just by being this big.
 pub fn hunger_of(power: f32) -> f32 { 0.0007 * power * power / (power + 500.0) }
 
@@ -234,6 +243,8 @@ pub struct Soul {
     /// Buttons a player holds now, and the last packet heard.
     pub held: u8 = 0
     pub seq: u16 = 0
+    /// How many minds are after this person.
+    pub hunters: u8 = 0
     /// Ticks since then, or 255 before the first.
     pub unheard: u8 = 255
     pub power: f32 = 0.0
@@ -297,10 +308,10 @@ fn Soul.begin(mut s: Soul, act: u8) {
     s.struck = false
 }
 
-/// Whether `o`, who is number `id`, is too new to Hell to be noticed. Hitting
-/// somebody gets you noticed, and so does becoming a Devil.
+/// Whether `o`, who is number `id`, is a person too small to be noticed. Below Devil nobody does, and below
+/// Horror nobody two ranks above. Hitting somebody gets you noticed.
 fn Soul.overlooks(s: Soul, o: Soul, id: u32) -> bool {
-    if !o.player || o.rank >= DEVIL { return false }
+    if !o.player || (o.rank >= DEVIL && s.rank < o.rank + 2) || o.rank >= HORROR { return false }
     for g in s.grudges { if g.who == id && g.dealt > 0.0 { return false } }
     true
 }

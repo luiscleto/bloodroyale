@@ -248,6 +248,7 @@ pub fn World.step(mut w: World) {
     }
     w.sort()
     if w.tick % 8 == 0 { w.rank() }
+    if w.players > 0 && w.tick % 4 == 0 { w.count_hunters() }
     w.sea()
     w.move_lures()
     for i in 0..w.souls.len() { w.live(i) }
@@ -262,11 +263,22 @@ pub fn World.step(mut w: World) {
     if w.due() { w.draw_lines() }
 }
 
+/// How many minds are after each person.
+priv fn World.count_hunters(mut w: World) {
+    let after: Vec<u32> = []
+    for i in 0..w.souls.len() {
+        let s = w.souls[i]
+        if s.player { w.souls[i].hunters = 0 }
+        else if s.up() && s.mind.target != NOBODY && !s.mind.fleeing && w.souls[s.mind.target.to_u64()].player { after.push(s.mind.target) }
+    }
+    for id in after { let i = id.to_u64(); w.souls[i].hunters = std.num.min(w.souls[i].hunters, 254) + 1 }
+}
+
 /// Whether this is a tick to tell viewers about.
 pub fn World.due(w: World) -> bool { w.tick % 2 == 0 }
 
 /// A new world on new ground. Everybody starts again.
-priv fn World.again(mut w: World) {
+pub fn World.again(mut w: World) {
     let seed = std.rand.splitmix_mix(w.ground.seed + 1)
     w.ground = Ground.new(seed)
     w.age += 1
@@ -559,7 +571,8 @@ priv fn World.cool(mut w: World, i: u64) {
     s.frenzy = std.f32.max(s.frenzy - TICK, 0.0)
     s.scar = std.f32.max(s.scar - TICK, 0.0)
     s.quiet += TICK
-    if s.quiet > 4.0 { s.hp = std.f32.min(s.hp + s.max_hp() * 0.05 * TICK, s.max_hp()) }
+    let (rest, mend): (f32, f32) = if s.player { (2.5, 0.1) } else { (4.0, 0.05) }
+    if s.quiet > rest { s.hp = std.f32.min(s.hp + s.max_hp() * mend * TICK, s.max_hp()) }
     // Hiding makes it hungrier.
     let burnt = hunger_of(s.power) * TICK * (if s.quiet > 15.0 { 4.0 } else { 1.0 })
     s.power -= burnt
@@ -799,8 +812,7 @@ fn World.hurt(mut w: World, v: u64, by: u32, amount: f32, kx: f32, ky: f32, kz: 
     if !o.up() || o.guard > 0.0 || o.act == MOULT || w.glory >= 0.0 { return }
     // Nobody hurts what they ride, and a saddle is a good place to be hit in.
     if by != NOBODY && w.souls[by.to_u64()].mount == v.to_u32() { return }
-    // Whoever has just arrived is still hard from the fire.
-    let amount = amount * (if o.player && o.rank < DEVIL { 0.55 + 0.2 * o.rank.to_f32() } else { 1.0 }) * (if o.mount != NOBODY || o.rider != NOBODY { 0.55 } else { 1.0 })
+    let amount = amount * (if o.player { ward_of(o.rank) } else { 1.0 }) * (if o.mount != NOBODY || o.rider != NOBODY { 0.55 } else { 1.0 })
     o.hp -= amount
     if o.kind == STEED && o.rider == NOBODY && o.act != STUN && o.hp < o.max_hp() * 0.4 {
         // Broken, but not dead: it kneels for whoever comes first.
@@ -921,7 +933,7 @@ priv fn World.rise(mut w: World, i: u64) {
         life: .Rising, act: BIRTH, body: Body { x, y, z, yaw }, want: Want { yaw }, player: old.player
         guard: if old.player { 3.2 } else { 1.5 }, mind, born: w.time, lives: old.lives.wrapping_add(1), killer: old.killer
         // Some demons were somebody before.
-        power: if old.player { 0.0 } else { raised(w.dice.roll(), 6.0) * 9.0 }
+        power: if old.player { kept_of(old.power) } else { raised(w.dice.roll(), 6.0) * 9.0 }
     }
     w.souls[i].rank = rank_of(w.souls[i].power)
     w.souls[i].scale = scale_of(w.souls[i].power, w.souls[i].rank)

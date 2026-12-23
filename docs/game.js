@@ -18,7 +18,7 @@ let state = 'menu', arena = null
 const touch = hands($('#hell'), $('#thumbs'), () => state === 'play')
 
 // Rooms the module writes into, made once.
-const R = Object.fromEntries(Object.entries({ now: 11, uni: 96, land: 4 * 3000, souls: 16 * 2500, cubes: 8 * 16000, fx: 12 * 3000, cues: 4 * 24, said: 104 }).map(([k, n]) => [k, b.room(Float32Array, n)]))
+const R = Object.fromEntries(Object.entries({ now: 12, uni: 96, land: 4 * 3000, souls: 16 * 2500, cubes: 8 * 16000, fx: 12 * 3000, cues: 4 * 24, said: 104 }).map(([k, n]) => [k, b.room(Float32Array, n)]))
 R.ids = b.room(Uint32Array, 256); R.px = b.room(Uint32Array, 256 * 256); R.map = b.room(Uint32Array, 160 * 160); R.words = b.room(Uint8Array, 65536)
 
 // Arenas
@@ -315,6 +315,8 @@ document.querySelectorAll('[data-say]').forEach(e => { e.onclick = () => ask_(+e
 // Pictures
 // --------
 const stats = { arena: 0, frame: 16, view: 0 }
+// Thumbs get help with aiming, unless told not to.
+const helped = +(ask.get('help') ?? (phone ? 1 : 0))
 let ending = ''
 let quality = +(ask.get('quality') ?? localStorage.royaleQuality ?? (phone ? .45 : 1)), sure = 0, last = performance.now(), owed = 0, tilesDue = true, words = '', heads = [], beat = 0
 const fixed = ask.has('quality'), said = new Float32Array(104)
@@ -336,7 +338,7 @@ function frame(t) {
   const s = touch.read(dt)
   spectate(s, t)
   if (state !== 'play') { s.fill(0); s[2] = dt * .07 }
-  R.now.now.set([dt, Math.min(owed / TICK, 1), innerWidth, innerHeight, quality, ...s])
+  R.now.now.set([dt, Math.min(owed / TICK, 1), innerWidth, innerHeight, quality, ...s, helped])
   owed += dt
   if (state === 'play') {
     while (owed >= TICK) {
@@ -345,7 +347,7 @@ function frame(t) {
       if (n) arena.say(R.words.now.slice(0, n))
     }
   } else owed = TICK
-  b.x.view_frame(view, R.now.at, 11, R.uni.at, 96, R.land.at, R.land.n, R.souls.at, R.souls.n, R.cubes.at, R.cubes.n, R.fx.at, R.fx.n, R.cues.at, R.cues.n, R.said.at, 104)
+  b.x.view_frame(view, R.now.at, 12, R.uni.at, 96, R.land.at, R.land.n, R.souls.at, R.souls.n, R.cubes.at, R.cubes.n, R.fx.at, R.fx.n, R.cues.at, R.cues.n, R.said.at, 104)
   said.set(R.said.now)
   if (!said[24]) return
   document.body.classList.add('ready')
@@ -382,6 +384,7 @@ function hud(t) {
   const style = document.documentElement.style
   style.setProperty('--hp', said[8]); style.setProperty('--full', said[9]); style.setProperty('--rite', said[16])
   style.setProperty('--foe', Math.max(said[31], 0)); style.setProperty('--steed', said[32])
+  style.setProperty('--from', `${said[35]}rad`); style.setProperty('--struck', said[36])
   $('#wave').style.setProperty('--wait', said[10]); $('#slam').style.setProperty('--wait', said[11]); $('#dash').style.setProperty('--wait', said[12])
   const h = t / 1000, slow = said[8] < .35 && said[15] === 2
   if (slow && h - beat > .85) { beat = h; sound.play(10, .35, 0, 1.6) }

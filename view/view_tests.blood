@@ -324,3 +324,23 @@ test "a mark tells demons nobody plays from people, and beasts need none" {
     // The mark can't be put in a name.
     assert !royale.hell.decent("⚙Ann").contains("⚙")
 }
+
+test "thumbs get help to hit whoever is near, and only thumbs" {
+    let p = meet(400, 0)
+    for _ in 0..300u64 { p.tick() }
+    p.view.me.life = 2
+    for i in 0..p.view.seen.len() { p.view.seen[i].known = false }
+    let b = p.view.me.body
+    p.view.cam.yaw = 0.0
+    p.view.seen[9] = Seen { known: true, x: b.x + 0.5, y: b.y + 1.9, z: b.z }
+    p.view.play(0.016, [0.0, 0.0, 0.0, 0.0, 1.0, 0.0])
+    assert std.f32.abs(royale.hell.turn(p.view.want.yaw, 0.0)) < 0.01
+    p.view.unlooked = 9.0
+    p.view.play(0.016, [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0])
+    assert std.f32.abs(royale.hell.turn(p.view.want.yaw, royale.hell.bearing(1.9, 0.5))) < 0.01
+    assert p.view.cam.yaw > 0.0 && p.view.cam.yaw < 0.2
+    // Nobody in reach: the blow goes where they look.
+    p.view.seen[9].x = b.x + 30.0
+    p.view.play(0.016, [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0])
+    assert p.view.want.yaw == p.view.cam.yaw || p.view.mark == royale.hell.NOBODY
+}

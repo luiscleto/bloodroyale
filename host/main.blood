@@ -5,6 +5,9 @@ const LISTEN_TOK: u64 = 0xffff_fffdu64
 const SIG_TOK: u64 = 0xffff_fffeu64
 const TICK_HZ: u64 = 30
 const NS_PER_SEC: u64 = 1_000_000_000
+/// How long an empty arena keeps its world, for whoever only reloads the page, and how many steps a new one gets.
+const REST_NS: u64 = 20 * NS_PER_SEC
+const WARM_STEPS: u64 = 1500
 const MAX_BEHIND_NS: u64 = 5 * NS_PER_SEC / TICK_HZ
 const HOUSEKEEP_NS: u64 = 250_000_000
 const STATS_PERIOD_NS: u64 = 60 * NS_PER_SEC
@@ -858,7 +861,7 @@ priv fn format_ms2(ns: u64) -> str {
 }
 
 priv fn print_stats(now: u64, world: royale.hell.World, joined: u64, mut stats: Stats) needs { std.sys.Stdio } {
-    if stats.ticks == 0u64 { return }
+    if stats.ticks == 0u64 { stats.since_ns = now; return }
     let alive: u64 = 0
     for s in world.souls { if s.up() { alive += 1u64 } }
     let avg_ns = stats.tick_sum_ns / stats.ticks
@@ -1056,7 +1059,7 @@ priv fn run_server(cfg: Config)
     let world = royale.hell.World.new(random_seed(), cfg.souls)
     world.show_hall(hall.clone())
     // The war is under way before anybody arrives.
-    for _ in 0..1500u64 { world.step() }
+    for _ in 0..WARM_STEPS { world.step() }
 
     let room = royale.hell.Room.new(cfg.name, cfg.password, cfg.owner)
     let rooms = Rooms.new(cfg.rooms)
@@ -1087,6 +1090,11 @@ priv fn run_server(cfg: Config)
     // When it makes way for a new version, and when everybody has been told goodbye.
     let ends_ns: u64 = 0
     let gone_ns: u64 = 0
+    // With nobody in, not even to watch, Hell stands still. After a while it starts over, and is at war again
+    // before anybody comes.
+    let empty_ns: u64 = start_ns
+    let used = false
+    let warm: u64 = 0
     let ev_last = start_ns
     let more_accept = false
     let more_ready = false
@@ -1101,7 +1109,19 @@ priv fn run_server(cfg: Config)
 
         // One step at a time, and everybody who waits is heard before the next: a step may take longer than
         // it should, and then Hell slows down.
-        if now >= next_tick_ns && (!more_ready || rounds >= 8) {
+        if joined > 0 { empty_ns = 0; used = true; warm = 0 } else if empty_ns == 0 { empty_ns = now; println("nobody is in: resting") }
+        if used && joined == 0 && now >= empty_ns + REST_NS {
+            used = false
+            world.again()
+            warm = WARM_STEPS
+            println("a new world")
+        }
+        if warm > 0 {
+            // A little at a time, so that whoever knocks is heard.
+            for _ in 0..std.num.min(warm, 4) { world.step() }
+            warm = warm.saturating_sub(4)
+        }
+        if joined > 0 && now >= next_tick_ns && (!more_ready || rounds >= 8) {
             rounds = 0
             if now - next_tick_ns > MAX_BEHIND_NS {
                 tick_base_ns = now
@@ -1179,8 +1199,11 @@ priv fn run_server(cfg: Config)
             }
         }
 
-        let wait_ns: u64 = if more_accept || more_ready || rooms.stirred {
+        let wait_ns: u64 = if more_accept || more_ready || rooms.stirred || warm > 0 {
             0u64
+        } else if joined == 0 {
+            // Knocks still wake it at once.
+            NS_PER_SEC / 4
         } else {
             let cur = std.sys.Clock.now()
             if cur < next_tick_ns { next_tick_ns - cur } else { 0u64 }

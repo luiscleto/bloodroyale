@@ -1,8 +1,9 @@
 namespace royale.years
 
 /// `years SOULS MINUTES novice`: sixteen beginners who see a little, think slowly and only know the axe.
+/// With `thumbs` they think half as fast, aim badly and turn slowly. `helped` ones have a page that aims for them.
 /// Says how long their lives are and how far they get.
-fn novice(souls: u64, minutes: u64, careful: bool) needs { std.sys.Stdio } {
+fn novice(souls: u64, minutes: u64, careful: bool, thumbs: bool, helped: bool) needs { std.sys.Stdio } {
     let w = royale.hell.World.new(7, souls)
     for _ in 0..3600u64 { w.step(); w.events.clear() }
     let dice = royale.hell.Dice.new(99)
@@ -39,9 +40,24 @@ fn novice(souls: u64, minutes: u64, careful: bool) needs { std.sys.Stdio } {
             }
             was[k] = s.up()
             if !s.up() { w.call(ids[k]); continue }
-            // A quarter of a second to notice anything.
-            if (t + k * 3) % 8 != 0 { continue }
             let me = s.body
+            if helped && wants[k].buttons & royale.hell.B_SWING != 0 {
+                let q = wants[k]
+                let least = royale.hell.reach_of(s.scale) + 2.5
+                w.near(me.x, me.y, least + 4.0, mut near)
+                for id in near {
+                    let o = w.souls[id.to_u64()]
+                    let d = royale.hell.far(o.body, me) - royale.hell.girth_of(o.scale)
+                    if id == ids[k] || !o.up() || d > least { continue }
+                    least = d
+                    q.yaw = std.f32.atan2(o.body.y - me.y, o.body.x - me.x)
+                }
+                let b = std.bytes.Bytes.new()
+                royale.hell.write_want(q, 1, mut b)
+                w.hear(ids[k], b.view_of())
+            }
+            // A quarter of a second to notice anything.
+            if (t + k * 3) % (if thumbs { 15 } else { 8 }) != 0 { let u = w.souls[i].unheard; if u != 255 { w.souls[i].unheard = 0 }; continue }
             w.near(me.x, me.y, 26.0, mut near)
             let prey = royale.hell.NOBODY
             let worth: f32 = 0.0
@@ -66,6 +82,7 @@ fn novice(souls: u64, minutes: u64, careful: bool) needs { std.sys.Stdio } {
                 if royale.hell.far(o.body, me) < royale.hell.reach_of(s.scale) + 0.6 { q.buttons = royale.hell.B_SWING }
             }
             else if dice.roll() < 0.08 || std.f32.abs(me.vx) + std.f32.abs(me.vy) < 0.5 { go = dice.between(-3.1, 3.1); q.buttons = royale.hell.B_JUMP }
+            if thumbs { go += dice.between(-0.5, 0.5); go = q.yaw + std.f32.clamp(royale.hell.turn(q.yaw, go), -1.5, 1.5) }
             let (sin, cos) = std.f32.sin_cos(go)
             q.yaw = go
             q.mx = cos
@@ -84,5 +101,5 @@ fn novice(souls: u64, minutes: u64, careful: bool) needs { std.sys.Stdio } {
     if m == 0 { return }
     let reached: [u64; 6] = [0; 6]
     for b in bests { for r in 0..6u64 { if b >= royale.hell.RANK_AT[r] { reached[r] += 1 } } }
-    std.sys.Stdio.eprintln("${if careful { "careful" } else { "reckless" }}, $souls souls, $minutes min: $m lives, life median ${lives[m / 2].to_u64()}s, a quarter under ${lives[m / 4].to_u64()}s, a quarter over ${lives[m * 3 / 4].to_u64()}s; best blood median ${(bests[m / 2] * 10.0).to_u64()}/10, top tenth ${bests[m * 9 / 10].to_u64()}; Monster ${reached[1] * 100 / m}%, Devil ${reached[2] * 100 / m}%, Tyrant ${reached[3] * 100 / m}%; kills a life ${kills * 10 / m}/10; killers by kind ${by[0]} ${by[1]} ${by[2]} ${by[3]} ${by[4]} ${by[5]}/${by[6]}/${by[7]} ${by[8]} ${by[9]}, sea ${by[15]}; born beside a Devil or worse ${bad * 100 / births}%, prey within 25 m ${prey / births}")
+    std.sys.Stdio.eprintln("${if helped { "thumbs, helped" } else if thumbs { "thumbs" } else if careful { "careful" } else { "reckless" }}, $souls souls, $minutes min: $m lives, life median ${lives[m / 2].to_u64()}s, a quarter under ${lives[m / 4].to_u64()}s, a quarter over ${lives[m * 3 / 4].to_u64()}s; best blood median ${(bests[m / 2] * 10.0).to_u64()}/10, top tenth ${bests[m * 9 / 10].to_u64()}; Monster ${reached[1] * 100 / m}%, Devil ${reached[2] * 100 / m}%, Tyrant ${reached[3] * 100 / m}%, Horror ${reached[4] * 100 / m}%, Titan ${reached[5] * 100 / m}%; kills a life ${kills * 10 / m}/10; killers by kind ${by[0]} ${by[1]} ${by[2]} ${by[3]} ${by[4]} ${by[5]}/${by[6]}/${by[7]} ${by[8]} ${by[9]}, sea ${by[15]}; born beside a Devil or worse ${bad * 100 / births}%, prey within 25 m ${prey / births}")
 }

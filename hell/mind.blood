@@ -49,6 +49,8 @@ priv fn World.choose(mut w: World, i: u64, mut s: Soul) {
         // Richer, closer and more wounded is better. Changing one's mind costs a little.
         let v = (1.0 + std.f32.sqrt(o.power)) * (1.6 - o.hp / o.max_hp()) / (d + 1.5) * (if id == s.mind.target { 1.5 } else { 1.0 })
         if o.guard > 0.5 { continue }
+        // Two at a time is a fight. Ten is a queue.
+        if o.player && o.rank < HORROR && o.hunters >= HUNTERS && id != s.mind.target { continue }
         // Neither the weak nor somebody who has only just arrived is worth much of a walk.
         if is_weak(o.kind) { v = v * 0.2 } else if s.overlooks(o, id) { v = v * 0.04 }
         if v > worth { worth = v; best = id }

@@ -108,6 +108,10 @@ struct View {
     title: str, sub: str, title_left: f32
     /// Seconds until the arena ends for a new version, or less than 0.
     left: f32
+    /// Whom the page helps to hit, and seconds since the player last looked round by themselves.
+    mark: u32, unlooked: f32
+    /// Where the last blow came from, and how fresh it is.
+    from: f32, struck: f32
     bits: Vec<Bit>
     waves: Vec<Slash>
     rings: Vec<Ring>
@@ -130,7 +134,7 @@ struct Cue { sound: f32, gain: f32, pan: f32, rate: f32 }
 
 fn View.new(seed: u64) -> View {
     View {
-        ready: false, id: 0, eye: 0, eye_power: 0.0, left: -1.0, seed: 0, souls: 0
+        ready: false, id: 0, eye: 0, eye_power: 0.0, left: -1.0, mark: royale.hell.NOBODY, unlooked: 9.0, from: 0.0, struck: 0.0, seed: 0, souls: 0
         ground: royale.hell.Ground { seed: 0, base: [], top: [], kind: [], dirty: [], marked: [] }
         wet: [], stale: [], peak: [], queue: [], drying: 0, seen: [], told: [], me: Me {}, sent: [Sent {}; 64], seq: 0, owed: 0.0
         want: royale.hell.Want {}, pressed: 0, time: 0.0, tide: 0.0, rite: 0.0, glory: -1.0, priest: royale.hell.NOBODY, tick: 0
@@ -573,6 +577,11 @@ priv fn View.happen(mut v: View, b: [u8]) {
             v.hear_at(4, x, y, if mine || o == v.id { 0.9 } else { 0.35 }, 1.25 / std.f32.sqrt(std.f32.max(g, 0.5)))
             let n = std.f32.clamp(f / 9.0, 3.0, 22.0)
             v.splash(x, y, z, n.to_u64(), 3.4 + g, 0.05 + 0.02 * g)
+            if o == v.id && a != v.id && a.to_u64() < v.seen.len() && v.seen[a.to_u64()].known {
+                let by = v.seen[a.to_u64()]
+                v.from = royale.hell.bearing(by.y - v.me.body.y, by.x - v.me.body.x)
+                v.struck = 1.0
+            }
             if mine {
                 let heavy = v.me.act == royale.hell.CHOP || v.me.act == royale.hell.SPIN
                 v.shake = std.f32.min(v.shake + (if heavy { 0.3 } else { 0.09 }), 1.0)
