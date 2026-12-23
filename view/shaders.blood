@@ -20,10 +20,10 @@ mat4 VP(){return mat4(U[0],U[1],U[2],U[3]);}
 mat4 LP(){return mat4(U[8],U[9],U[10],U[11]);}
 uvec3 pcg(uvec3 v){v=v*1664525u+1013904223u;v.x+=v.y*v.z;v.y+=v.z*v.x;v.z+=v.x*v.y;v^=v>>16u;v.x+=v.y*v.z;v.y+=v.z*v.x;v.z+=v.x*v.y;return v;}
 vec3 hash3(vec3 p){return vec3(pcg(uvec3(ivec3(p)+100000))>>8u)/16777215.;}
-float hash1(vec3 p){uvec3 q=uvec3(ivec3(p)+100000);uint h=q.x*374761393u+q.y*668265263u+q.z*1440662683u;h=(h^(h>>13u))*1274126177u;return float((h^(h>>16u))>>8u)/16777215.;}
-float noise(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
- return mix(mix(mix(hash1(i),hash1(i+vec3(1,0,0)),f.x),mix(hash1(i+vec3(0,1,0)),hash1(i+vec3(1,1,0)),f.x),f.y),
-  mix(mix(hash1(i+vec3(0,0,1)),hash1(i+vec3(1,0,1)),f.x),mix(hash1(i+vec3(0,1,1)),hash1(i+vec3(1,1,1)),f.x),f.y),f.z);}
+uniform highp sampler3D fog;
+// Smooth noise, 64 to a side and then again. The page makes the grid once, as working it out for every
+// pixel took half of each frame.
+float noise(vec3 p){vec3 i=floor(p),f=p-i;return texture(fog,(i+f*f*(3.-2.*f)+.5)/64.).r;}
 "#
 
 /// Light, shadow and fog, for everything solid.
@@ -62,7 +62,7 @@ void main(){
  ivec2 cell=ivec2(id%n,id/n),c=ivec2(P.xy)+cell*st;uvec4 g=G(c);vG=g;
  float h=float(g.x);vec3 p;vA=1.;
  if(f==0){p=vec3(vec2(c+q*st),h);vN=vec3(0,0,1);
-  if(st==1){ivec2 s=q*2-1;float a=0.;a+=G(c+ivec2(s.x,0)).x>g.x?1.:0.;a+=G(c+ivec2(0,s.y)).x>g.x?1.:0.;a+=G(c+s).x>g.x?1.:0.;vA=1.-.24*a;}
+  if(st==1&&into_shadow==0){ivec2 s=q*2-1;float a=0.;a+=G(c+ivec2(s.x,0)).x>g.x?1.:0.;a+=G(c+ivec2(0,s.y)).x>g.x?1.:0.;a+=G(c+s).x>g.x?1.:0.;vA=1.-.24*a;}
  }else{
   vec2 m=(vec2(c)+.5*float(st))*.5;vec2 to=into_shadow==1?SUN.xy:EYE.xy-m;
   ivec2 d=f==1?ivec2(to.x<0.?-1:1,0):ivec2(0,to.y<0.?-1:1);
@@ -115,7 +115,7 @@ vec3 rx(vec3 p,vec3 o,float a){float s=sin(a),c=cos(a);p-=o;return vec3(p.x,c*p.
 vec3 rz(vec3 p,vec3 o,float a){float s=sin(a),c=cos(a);p-=o;return vec3(c*p.x-s*p.y,s*p.x+c*p.y,p.z)+o;}
 float S(float a,float b,float x){return smoothstep(a,b,x);}
 // What each beast is made of, and how it moves. `q` is how far along its act is, `ph` where its legs are.
-const vec3 TONE[8]=vec3[8](vec3(0),vec3(.40,.055,.042),vec3(.062,.046,.050),vec3(.27,.235,.085),vec3(.095,.040,.066),vec3(.27,.215,.165),vec3(.34,.075,.066),vec3(.37,.29,.25));
+const vec3 TONE[10]=vec3[10](vec3(0),vec3(.40,.055,.042),vec3(.062,.046,.050),vec3(.27,.235,.085),vec3(.095,.040,.066),vec3(.27,.215,.165),vec3(.34,.075,.066),vec3(.37,.29,.25),vec3(.20,.135,.095),vec3(.50,.20,.15));
 #define TURN(F,O,A) {float a_=A;p=F(p,O,a_);n=F(n,vec3(0),a_);}
 float H(float a,float b,float c,float d,float x){return S(a,b,x)*(1.-S(c,d,x));}
 void beast(int k,int part,int act,float q,float ph,float sp,float t,float sd,vec3 r,int stuff,inout vec3 p,inout vec3 n){
@@ -143,6 +143,19 @@ void beast(int k,int part,int act,float q,float ph,float sp,float t,float sd,vec
   if(part==11)TURN(rz,vec3(st?-.8:-.55,0,1.),sin(t*4.+p.x*2.+sd*7.)*.3)
   if(stun<.5)TURN(ry,vec3(B.x,0,B.z),rear+.11*sin(ph+.6)*go)
   if(stun<.5)p.z+=.07*max(0.,sin(ph+2.))*go;
+ }else if(k==8){
+  float s=part==3||part==5?1.:-1.,b=act==1?H(0.,.4,.5,.9,q):0.;
+  if(part>=5)TURN(ry,vec3(0,.13*s,.74),sin(ph+(s>0.?0.:3.14159))*.55*go)
+  else{
+   if(part>=3)TURN(ry,vec3(.08,.32*s,1.38),-.35-.25*sin(ph+s)*go-1.3*b-.12*sin(t*1.3+sd*9.+s))
+   if(part==1)TURN(rx,vec3(.2,0,1.44),.35*sin(t*.9+sd*20.))
+   TURN(ry,vec3(0,0,.8),.28+.35*b+.05*sin(t*1.1+sd*8.)) TURN(rx,vec3(0,0,.8),.13*sin(ph)*go+stun*.2*sin(t*6.))
+  }
+ }else if(k==9){
+  // Bunches up and stretches, front to back.
+  float f=p.x*5.+ph*1.3+t*1.2;p.z*=1.+.16*sin(f)*(.35+go);p.y*=1.+.08*sin(f+1.5);p.x*=1.+.10*sin(ph*1.3+t)*go;
+  p.z+=max(0.,sin(f*.6))*.07*go;TURN(rz,vec3(0),.10*sin(p.x*3.+t*2.+sd*9.))
+  if(part==1)TURN(ry,vec3(.55,0,.3),.25*sin(t*2.3+sd*7.))
  }else if(k==3){
   float a=act==14?H(0.,.42,.5,.62,q):0.,spit=act==14?H(.42,.52,.6,.95,q):0.,w=1.+.04*sin(t*2.7+sd*9.)+.26*a-.12*spit,s=part==3||part==5?1.:-1.;
   if(part==0){p.xy*=w;p.z=.35+(p.z-.35)*(1.+.6*(w-1.));}
@@ -266,7 +279,7 @@ void main(){
   if(stuff==0){c=TONE[k]*(.6+.8*r.x);if(k==1&&r.y>.86)c=vec3(.5,.36,.26);if(k==6&&r.y>.9)c*=2.;vS=k==2?.55:k==3?.75:.4;}
   else if(stuff==1)c=vec3(.44,.36,.25)*(.55+.6*r.x);
   else if(stuff==6){c=k==5?vec3(.115,.095,.085)*(.6+.9*r.x):k==6?vec3(.13,.030,.028)*(.6+.8*r.x):c;vS=k==5?.15:.8;}
-  else if(stuff==4){float f=.65+.5*sin(t*(k==2?17.:3.)+r.x*20.);e=(k==2?mix(vec3(3.2,.42,.03),vec3(4.2,1.7,.25),r.y):k==3?vec3(1.05,.95,.07):k==4||k==7?vec3(2.4,.05,.22):vec3(3.0,.62,.07))*f;}
+  else if(stuff==4){float f=.65+.5*sin(t*(k==2?17.:3.)+r.x*20.);e=(k==2?mix(vec3(3.2,.42,.03),vec3(4.2,1.7,.25),r.y):k==3?vec3(1.05,.95,.07):k==4||k==7?vec3(2.4,.05,.22):k==8?vec3(.7,.03,.01):k==9?vec3(1.5,.05,.03):vec3(3.0,.62,.07))*f;}
  }
  if((flags&2)!=0)e+=vec3(1.1,.13,.0)*(.10+smoothstep(.45,1.,sin(p.z*6.-t*9.)));
  if((flags&1)!=0)c=mix(c,vec3(.75,.68,.55),.5+.3*sin(t*14.));

@@ -13,11 +13,11 @@ let view = 0n, paint
 function look() { if (view) b.x.view_close(view); view = b.x.view_open(BigInt(Date.now())); tilesDue = true }
 try { paint = painter($('#hell'), b) } catch (e) { $('#fail').textContent = `${e.message} Try another browser, or turn on hardware acceleration.`; $('#fail').hidden = false; throw e }
 const sound = ears()
-let state = 'menu', arena = null, joining = false
+let state = 'menu', arena = null
 const touch = hands($('#hell'), $('#thumbs'), () => state === 'play')
 
 // Rooms the module writes into, made once.
-const R = Object.fromEntries(Object.entries({ now: 11, uni: 96, land: 4 * 3000, souls: 16 * 2500, cubes: 8 * 16000, fx: 12 * 3000, cues: 4 * 24, said: 100 }).map(([k, n]) => [k, b.room(Float32Array, n)]))
+const R = Object.fromEntries(Object.entries({ now: 11, uni: 96, land: 4 * 3000, souls: 16 * 2500, cubes: 8 * 16000, fx: 12 * 3000, cues: 4 * 24, said: 104 }).map(([k, n]) => [k, b.room(Float32Array, n)]))
 R.ids = b.room(Uint32Array, 256); R.px = b.room(Uint32Array, 256 * 256); R.map = b.room(Uint32Array, 160 * 160); R.words = b.room(Uint8Array, 65536)
 
 // Arenas
@@ -46,12 +46,12 @@ function solo() {
 }
 
 // As VERSION in hell/wire.blood.
-const SPEAKS = 3
-function far(where, name) {
+const SPEAKS = 4
+function far(where, first) {
   const s = new WebSocket(address(where))
   s.binaryType = 'arraybuffer'
   let open = false, closed = false
-  s.onopen = () => { open = true; s.send(join(name)) }
+  s.onopen = () => { open = true; s.send(first) }
   s.onmessage = e => {
     // The first word is a hello, and says which words the arena speaks.
     const b = new Uint8Array(e.data)
@@ -61,6 +61,8 @@ function far(where, name) {
   s.onclose = e => { if (!closed) { fail(e.reason || (open ? 'The arena is gone.' : `Nobody answers at ${where}.`)); home() } }
   return { kind: 'far', say: m => { if (s.readyState === 1 && s.bufferedAmount < 4096) s.send(m) }, leave() { closed = true; s.close(); home() }, close() { closed = true; s.close() } }
 }
+// 0 and 1 look through other eyes, 2 rises from the dead, 3 comes in only to watch.
+const word = what => { const r = b.room(Uint8Array, 8), m = r.now.slice(0, b.x.view_say(what, r.at, r.n)); r.free(); return m }
 const join = name => b.lend(new TextEncoder().encode(name), (at, n) => { const r = b.room(Uint8Array, 64), k = b.x.view_join(at, n, r.at, r.n), m = r.now.slice(0, k); r.free(); return m })
 
 function home() { arena?.close(); look(); arena = solo(); go('menu') }
@@ -72,22 +74,34 @@ function go(to) {
   touch.forget()
   if (to !== 'play' && document.pointerLockElement) document.exitPointerLock()
 }
-function descend(where) {
+function descend(where, watch) {
   const name = $('#name').value.trim()
   localStorage.royaleName = name
   sound.start()
   $('#fail').hidden = true
-  if (where) { arena?.close(); look(); arena = far(where, name); location.hash = `arena=${where}` } else arena.say(join(name))
-  joining = true
+  if (where) { arena?.close(); look(); arena = far(where, watch ? word(3) : join(name)); location.hash = `arena=${where}` } else if (!watch) arena.say(join(name))
   go('play')
   if (phone) document.documentElement.requestFullscreen?.().catch(() => {}); else $('#hell').requestPointerLock?.()?.catch?.(() => {})
 }
+
+// The dead, and those who only came to watch, press the same keys for other things.
+let watching = 0, since = 0, before = 0
+function ask_(what) { if (what === 2 && said[34] === 2) arena.say(join($('#name').value.trim())); else arena.say(word(what)) }
+function spectate(s, t) {
+  if (said[34] !== watching) { watching = said[34]; since = t; document.body.dataset.watch = watching; document.querySelectorAll('.again').forEach(e => put(e, watching === 2 ? 'join in' : 'rise again')) }
+  const now = (s[4] & 32 ? 4 : 0) | (s[4] & 1 || !phone && s[0] > .5 ? 2 : 0) | (s[4] & 2 || !phone && s[0] < -.5 ? 1 : 0), fresh = now & ~before
+  before = now
+  // Whoever was jumping when they died didn't ask for anything.
+  if (!watching || state !== 'play' || t - since < 500) return
+  if (fresh & 4) ask_(2); else if (fresh & 2) ask_(1); else if (fresh & 1) ask_(0)
+}
+document.querySelectorAll('[data-say]').forEach(e => { e.onclick = () => ask_(+e.dataset.say) })
 
 // Pictures
 // --------
 const stats = { arena: 0, frame: 16, view: 0 }
 let quality = +(ask.get('quality') ?? localStorage.royaleQuality ?? (phone ? .45 : 1)), sure = 0, last = performance.now(), owed = 0, tilesDue = true, words = '', heads = [], beat = 0
-const fixed = ask.has('quality'), said = new Float32Array(100)
+const fixed = ask.has('quality'), said = new Float32Array(104)
 
 function frame(t) {
   requestAnimationFrame(frame)
@@ -104,6 +118,7 @@ function frame(t) {
   paint.size(Math.round(innerWidth * scale * cap), Math.round(innerHeight * scale * cap), quality > .6 ? 4 : 0)
 
   const s = touch.read(dt)
+  spectate(s, t)
   if (state !== 'play') { s.fill(0); s[2] = dt * .07 }
   R.now.now.set([dt, Math.min(owed / TICK, 1), innerWidth, innerHeight, quality, ...s])
   owed += dt
@@ -114,7 +129,7 @@ function frame(t) {
       if (n) arena.say(R.words.now.slice(0, n))
     }
   } else owed = TICK
-  b.x.view_frame(view, R.now.at, 11, R.uni.at, 96, R.land.at, R.land.n, R.souls.at, R.souls.n, R.cubes.at, R.cubes.n, R.fx.at, R.fx.n, R.cues.at, R.cues.n, R.said.at, 100)
+  b.x.view_frame(view, R.now.at, 11, R.uni.at, 96, R.land.at, R.land.n, R.souls.at, R.souls.n, R.cubes.at, R.cubes.n, R.fx.at, R.fx.n, R.cues.at, R.cues.n, R.said.at, 104)
   said.set(R.said.now)
   if (!said[24]) return
   document.body.classList.add('ready')
@@ -123,7 +138,7 @@ function frame(t) {
     if (n) paint.tiles(R.ids.now, new Uint8Array(b.x.memory.buffer, R.px.at, 65536 * 4), n)
     if (n < 256) { tilesDue = false; break }
   }
-  const counts = [...said.slice(40, 96)], souls = counts.reduce((a, c) => a + c)
+  const counts = [...said.slice(40, 104)], souls = counts.reduce((a, c) => a + c)
   paint.ready(counts)
   paint.draw({
     u: R.uni.now, landData: R.land.now.subarray(0, (said[5] + said[6]) * 4), seen: said[5], shaded: said[6], soulData: R.souls.now.subarray(0, souls * 16), counts,
@@ -155,7 +170,6 @@ function hud(t) {
   document.body.dataset.rank = said[13]; document.body.dataset.life = said[15]; document.body.dataset.relic = said[14]; document.body.dataset.ride = said[30]
   document.body.classList.toggle('hunted', said[31] >= 0)
   document.body.classList.toggle('praying', said[16] > 0)
-  if (joining && said[15] === 2) joining = false
   const now = text(R.words.now.slice(0, b.x.view_words(view, R.words.at, R.words.n)))
   if (now !== words) {
     words = now
@@ -173,7 +187,7 @@ function hud(t) {
   names()
   b.x.view_map(view, 160, R.map.at, 25600)
   new Uint32Array(mapped.data.buffer).set(R.map.now); glass.putImageData(mapped, 0, 0)
-  if (ask.has('stats')) put($('#stats'), `${(1000 / stats.frame).toFixed(0)} fps, page ${stats.view.toFixed(1)} ms, arena ${stats.arena.toFixed(1)} ms, quality ${quality.toFixed(2)}, demons ${[0, 7, 14, 21].map(k => said.slice(40 + k, 47 + k).reduce((a, c) => a + c)).join('/')}, beasts ${said.slice(68, 96).reduce((a, c) => a + c)}, bits ${said[4]}, ground ${said[5]}+${said[6]}`)
+  if (ask.has('stats')) put($('#stats'), `${(1000 / stats.frame).toFixed(0)} fps, page ${stats.view.toFixed(1)} ms, arena ${stats.arena.toFixed(1)} ms, quality ${quality.toFixed(2)}, demons ${[0, 7, 14, 21].map(k => said.slice(40 + k, 47 + k).reduce((a, c) => a + c)).join('/')}, beasts ${said.slice(68, 104).reduce((a, c) => a + c)}, bits ${said[4]}, ground ${said[5]}+${said[6]}`)
 }
 function fill(at, rows, make) { at.replaceChildren(...rows.map(make)) }
 function names() {
@@ -203,7 +217,8 @@ function hall() {
 // -----
 $('#name').value = localStorage.royaleName ?? ''
 $('#alone').onclick = () => descend()
-$('#enter').onsubmit = e => { e.preventDefault(); const a = $('#where').value.trim(); if (a) descend(a); else $('#where').focus() }
+$('#look').onclick = () => descend('', true)
+$('#enter').onsubmit = e => { e.preventDefault(); const a = $('#where').value.trim(); if (a) descend(a, e.submitter?.value === 'watch'); else $('#where').focus() }
 document.querySelectorAll('.hall').forEach(e => { e.onclick = hall })
 $('#back').onclick = () => { go('play'); if (!phone) $('#hell').requestPointerLock?.()?.catch?.(() => {}) }
 $('#leave').onclick = () => { arena.leave(); go('menu') }

@@ -16,8 +16,7 @@ pub fn solo_open(seed: u64, souls: u32, hall: [u8]) -> u64 {
     let gods = royale.hell.Hall.decode(std.bytes.to_str(hall) ?? "")
     world.show_hall(gods.clone())
     for _ in 0..1500u64 { world.step() }
-    let id: u32 = if world.board[0] == royale.hell.NOBODY { 0 } else { world.board[0] }
-    let eye = royale.hell.Viewer.new(id)
+    let eye = royale.hell.Viewer.new(royale.hell.NOBODY)
     eye.budget = 0
     std.hot.box_new<Solo>(Solo { world: move world, eye: move eye, hall: move gods, playing: false, said: std.bytes.Bytes.new() })
 }
@@ -28,8 +27,7 @@ pub fn solo_watch(handle: u64) {
     let .Some(s) = std.hot.try_box_take<Solo>(handle) else { return }
     defer { std.hot.box_put<Solo>(handle, move s) }
     if s.playing { s.world.leave(s.eye.id); s.playing = false }
-    if s.world.board[0] == royale.hell.NOBODY { return }
-    s.eye = royale.hell.Viewer.new(s.world.board[0])
+    s.eye = royale.hell.Viewer.new(royale.hell.NOBODY)
     s.eye.budget = 0
 }
 
@@ -37,12 +35,8 @@ pub fn solo_watch(handle: u64) {
 pub fn solo_hear(handle: u64, packet: [u8]) {
     let .Some(s) = std.hot.try_box_take<Solo>(handle) else { return }
     defer { std.hot.box_put<Solo>(handle, move s) }
-    if s.playing { s.world.hear(s.eye.id, packet); return }
-    let .Some(name) = royale.hell.hello_of(packet) else { return }
-    let .Some(id) = s.world.join(name) else { return }
-    s.playing = true
-    s.eye = royale.hell.Viewer.new(id)
-    s.eye.budget = 0
+    s.world.listen(mut s.eye, packet)
+    s.playing = s.eye.id != royale.hell.NOBODY
 }
 
 /// One tick. Returns how long the frame for the page is, or 0 when there is none this time.

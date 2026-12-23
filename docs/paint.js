@@ -23,7 +23,7 @@ export function painter(canvas, b) {
     const at = {}
     for (const n of ['U', 'into_shadow', 'cell', 'px', 'first']) at[n] = gl.getUniformLocation(p, n)
     gl.useProgram(p)
-    for (const [n, unit] of [['ground', 0], ['shade', 1], ['tex', 2], ['bloom', 3]]) { const l = gl.getUniformLocation(p, n); if (l) gl.uniform1i(l, unit) }
+    for (const [n, unit] of [['ground', 0], ['shade', 1], ['tex', 2], ['bloom', 3], ['fog', 4]]) { const l = gl.getUniformLocation(p, n); if (l) gl.uniform1i(l, unit) }
     return { p, at }
   }
   const P = { ground: program(0, 1), soul: program(2, 3), cube: program(4, 5), fx: program(6, 7), sea: program(8, 9), sky: program(10, 11),
@@ -42,6 +42,12 @@ export function painter(canvas, b) {
     return f
   }
   const ground = texture(0, gl.RGBA8UI, 1024, 1024, gl.NEAREST)
+  // The grid that noise() smooths between.
+  gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_3D, gl.createTexture())
+  const grid = new Float32Array(64 ** 3)
+  for (let i = 0; i < grid.length; i++) { let h = Math.imul(i + 1, 374761393); h = Math.imul(h ^ h >>> 13, 1274126177); grid[i] = ((h ^ h >>> 16) >>> 8) / 16777215 }
+  gl.texStorage3D(gl.TEXTURE_3D, 1, gl.R16F, 64, 64, 64); gl.texSubImage3D(gl.TEXTURE_3D, 0, 0, 0, 0, 64, 64, 64, gl.RED, gl.FLOAT, grid)
+  for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_3D, k, gl.LINEAR)
   const shade = texture(1, gl.DEPTH_COMPONENT24, SHADE, SHADE, gl.LINEAR)
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE)
   const shadeInto = target(shade, gl.DEPTH_ATTACHMENT)
@@ -106,10 +112,10 @@ export function painter(canvas, b) {
     gl.bindVertexArray(souls.vao)
     let first = 0
     counts.forEach((n, k) => {
-      const wild = k >= 28, i = wild ? k % 4 : Math.floor(k / 7)
+      const wild = k >= 28, near = wild ? k % 4 : Math.floor(k / 7), i = shadow ? Math.min(near + 1, 3) : near
       // The shadow of a far demon is a pixel; it does without.
-      if (n && !(shadow && i > 2)) {
-        const m = wild ? beasts[k - 28] : cuts[i]
+      if (n && !(shadow && near > 2)) {
+        const m = wild ? beasts[k - 28 + i - near] : cuts[i]
         gl.bindBuffer(gl.ARRAY_BUFFER, m.buf); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(0, 0)
         souls.aim(first); gl.uniform1f(p.at.cell, CELLS[i])
         gl.drawArraysInstanced(gl.TRIANGLES, 0, wild ? m.end : m.ends[k % 7], n)
@@ -121,7 +127,7 @@ export function painter(canvas, b) {
   return {
     gl, size, cuts,
     // Before the lists of a frame are taken: cutting may move the module's memory from under them.
-    ready(counts) { gl.bindVertexArray(none); counts.forEach((n, k) => { if (n && k >= 28) beast(k - 28) }) },
+    ready(counts) { gl.bindVertexArray(none); counts.forEach((n, k) => { if (n && k >= 28) { beast(k - 28); if (k % 4 < 3) beast(k - 27) } }) },
     tiles(ids, px, n) {
       bind(0, ground)
       for (let k = 0; k < n; k++) gl.texSubImage2D(gl.TEXTURE_2D, 0, ids[k] % 64 * 16, (ids[k] >> 6) * 16, 16, 16, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, px, k * 1024)

@@ -28,11 +28,14 @@ They roam, hunt and fight everyone, and their blood is worth having.
 
 | Beast | How often | |
 |---|---|---|
-| Gorehound | everywhere | small, fast, leaps at you |
+| Husk, Grub | everywhere, in nests | weak. A husk hardly bites and a grub only crawls away. Start here |
+| Gorehound | common | small, fast, leaps at you |
 | Nightmare | common | a burning steed. Beat it down and it kneels: press R and **ride it** |
 | Bloat | common | spits, and bursts when it dies |
 | Widow | rare | spins webs that hold you |
 | Colossus, Wyrm, Queen | a few in the whole arena | **behemoths**, each with a name, a health bar and its own way of killing you |
+
+New arrivals are born near a nest and away from the strong. Demons and beasts take little notice of you until you hit them or become a Devil, and until then blows hurt you less. Other players are under no such orders.
 
 A steed grows to fit its rider. It is faster than you are, tramples what is in the way, and Shift makes it charge. Others can kill it under you, which throws you to the ground. Demons ride too.
 
@@ -48,7 +51,9 @@ A behemoth's death is shared like any other, so bring friends, or let the crowd 
 
 ## Play
 
-Open [the page](https://cleto.dev/bloodroyale/) and press **Descend** for an arena of your own, which runs in your browser. Or type the address of somebody's arena.
+Open [the page](https://cleto.dev/bloodroyale/) and press **Descend** for an arena of your own, which runs in your browser. Or type the address of somebody's arena. **Watch** shows you either one without taking part, and you can join in whenever you like.
+
+When you die you see the arena through whoever drank you. Click, or press A and D, to watch other players, the strongest demons and the behemoths. Press Space to rise again.
 
 WASD to run, mouse to look, click to swing (keep clicking for a backhand, then a chop; swing in the air to spin), right click for a wave, E to slam, Shift to dash, Space to jump, Q for a relic, R to ride or get off. Five kills in a row send you into a frenzy. Phones and gamepads work too.
 
@@ -67,7 +72,7 @@ blood build royale.host.main --release -o bloodroyale    # the server
 | `--open` | off | listen on every network interface, not just this machine |
 | `--port` | 8666 | |
 | `--souls` | 3000 | demons and players together, up to 20000 |
-| `--players` | 200 | the most players at once |
+| `--players` | 200 | the most players and watchers at once |
 | `--upload` | no limit | the most to send, in Mbit/s. Near it players are sent less, then new ones are turned away |
 | `--hall` | hall.txt | where the gods are remembered |
 | `--docs` | docs | the page to serve |
@@ -84,9 +89,9 @@ Upload is the limit, not the machine. Measured on a laptop (i9-13950HX), with ev
 
 | Players | Souls | Average tick, of 33 ms | Upload |
 |---|---|---|---|
-| 50 | 3,000 | 2 ms | 2.9 MB/s |
-| 300 | 6,000 | 8 ms | 20 MB/s |
-| 1,000 | 10,000 | 13 ms | 81 MB/s |
+| 50 | 3,000 | 3 ms | 2.7 MB/s |
+| 300 | 6,000 | 7 ms | 17 MB/s |
+| 1,000 | 10,000 | 12 ms | 58 MB/s |
 
 A home line with 50 Mbit/s of upload carries about 100 players. The players were simulated, on the same machine.
 

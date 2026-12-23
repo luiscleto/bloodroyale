@@ -129,8 +129,13 @@ pub struct World {
     /// Rise when somebody joins or leaves, and when the Hall changes.
     pub names_rev: u32
     pub hall_rev: u32
+    /// Who stands in which cell: where each cell's own begin in `ids`, how many there are, and each soul's cell.
     first: Vec<u32>
     ids: Vec<u32>
+    filed: u64
+    cell: Vec<u32>
+    /// Everybody as the wire says them, written once for all viewers.
+    lines: Vec<Told>
 }
 
 pub fn World.new(seed: u64, souls: u64) -> World {
@@ -142,7 +147,7 @@ pub fn World.new(seed: u64, souls: u64) -> World {
         board: [NOBODY; 8], tithe: 0.0, next_relic: 8.0, next_wave: 1, lures: [Lure {}; 5]
         priest: NOBODY, rite: 0.0, glory: -1.0, risen: .None
         journal: [], forgotten: 0, age: 1, hall: Hall {}, names_rev: 1, hall_rev: 1
-        first: Vec.filled(CELLS * CELLS + 1, 0u32), ids: Vec.filled(n, 0u32)
+        first: Vec.filled(CELLS * CELLS + 1, 0u32), ids: Vec.filled(n, 0u32), filed: 0, cell: Vec.filled(n, NOBODY), lines: Vec.filled(n, Told {})
     }
     for i in 0..n {
         w.names.push("")
@@ -239,6 +244,7 @@ pub fn World.step(mut w: World) {
     w.fall_chunks()
     w.erode()
     w.note_ground()
+    if w.due() { for i in 0..w.souls.len() { w.lines[i] = w.souls[i].told() } }
 }
 
 /// Whether this is a tick to tell viewers about.
@@ -266,7 +272,7 @@ priv fn World.again(mut w: World) {
     w.journal.clear()
     for i in 0..w.souls.len() {
         let s = w.souls[i]
-        w.souls[i] = Soul { kind: s.kind, player: s.player, lives: s.lives, mind: Mind { nerve: s.mind.nerve }, back: 0.0 }
+        w.souls[i] = Soul { kind: s.kind, player: s.player, wake: s.player, lives: s.lives, mind: Mind { nerve: s.mind.nerve }, back: 0.0 }
         w.souls[i].back = w.first_back(i)
     }
 }
@@ -278,19 +284,24 @@ fn World.sort(mut w: World) {
     w.broken.clear()
     for i in 0..w.souls.len() {
         let s = w.souls[i]
+        w.cell[i] = NOBODY
         if !s.up() { continue }
         // Behemoths are too wide for the grid. `near` looks at each of them instead.
         if is_giant(s.kind) { w.giants.push(i.to_u32()); continue }
         if s.kind == STEED && s.act == STUN && s.rider == NOBODY { w.broken.push(i.to_u32()) }
-        w.first[cell_of(s.body.x, s.body.y) + 1] += 1
+        let c = cell_of(s.body.x, s.body.y) + 1
+        w.cell[i] = c.to_u32()
+        w.first[c] += 1
     }
-    for c in 1..w.first.len() { w.first[c] += w.first[c - 1] }
+    let n: u32 = 0
+    for c in mut w.first { n += c; c = n }
+    w.filed = n.to_u64()
     // Filling from the back turns each cell's end into its start.
     let i = w.souls.len()
     while i > 0 {
         i -= 1
-        if !w.souls[i].up() || is_giant(w.souls[i].kind) { continue }
-        let c = cell_of(w.souls[i].body.x, w.souls[i].body.y) + 1
+        if w.cell[i] == NOBODY { continue }
+        let c = w.cell[i].to_u64()
         w.first[c] -= 1
         w.ids[w.first[c].to_u64()] = i.to_u32()
     }
@@ -311,7 +322,7 @@ pub fn World.near(w: World, x: f32, y: f32, r: f32, mut out: Vec<u32>) {
     for cy in y0..=y1 {
         let from = w.first[cy * CELLS + x0 + 1].to_u64()
         let last = cy * CELLS + x1 + 2
-        let to = if last < w.first.len() { w.first[last].to_u64() } else { w.alive() }
+        let to = if last < w.first.len() { w.first[last].to_u64() } else { w.filed }
         for k in from..to { out.push(w.ids[k]) }
     }
     for id in w.giants {
@@ -319,12 +330,6 @@ pub fn World.near(w: World, x: f32, y: f32, r: f32, mut out: Vec<u32>) {
         let wide = r + 8.0
         if std.f32.abs(b.x - x) < wide && std.f32.abs(b.y - y) < wide { out.push(id) }
     }
-}
-
-priv fn World.alive(w: World) -> u64 {
-    let n: u64 = 0
-    for s in w.souls { if s.up() && !is_giant(s.kind) { n += 1 } }
-    n
 }
 
 fn World.rank(mut w: World) {
@@ -416,7 +421,7 @@ priv fn World.move_lures(mut w: World) {
     for k in 1..5u64 {
         w.lures[k].left -= TICK
         if w.lures[k].left > 0.0 && step_height(w.ground.top, w.lures[k].x, w.lures[k].y) > w.tide { continue }
-        let (x, y) = w.somewhere(3)
+        let (x, y) = w.somewhere(3, false)
         w.lures[k] = Lure { x, y, left: w.dice.between(100.0, 280.0) }
     }
 }
@@ -443,7 +448,8 @@ priv fn World.live(mut w: World, i: u64) {
     match w.souls[i].life {
         .Gone => {
             w.souls[i].back -= TICK
-            if w.souls[i].back <= 0.0 && w.glory < 0.0 { if w.souls[i].beast() { w.whelp(i) } else { w.rise(i) } }
+            // A player comes back when they ask to.
+            if w.souls[i].back <= 0.0 && w.glory < 0.0 && (!w.souls[i].player || w.souls[i].wake) { if w.souls[i].beast() { w.whelp(i) } else { w.rise(i) } }
             return
         }
         .Rising => {
@@ -564,7 +570,7 @@ pub fn act_secs(act: u8, scale: f32) -> f32 {
         SWING => swing_of(scale)
         BACKHAND => swing_of(scale) * 0.92
         CHOP => swing_of(scale) * 1.4
-        SPIN => 0.62 * std.f32.pow(scale, 0.3)
+        SPIN => 0.62 * raised(scale, 0.3)
         CHARGE => 0.9
         SPIT => 0.8
         WAVE => 0.55
@@ -774,7 +780,8 @@ fn World.hurt(mut w: World, v: u64, by: u32, amount: f32, kx: f32, ky: f32, kz: 
     if !o.up() || o.guard > 0.0 || o.act == MOULT || w.glory >= 0.0 { return }
     // Nobody hurts what they ride, and a saddle is a good place to be hit in.
     if by != NOBODY && w.souls[by.to_u64()].mount == v.to_u32() { return }
-    let amount = amount * (if o.mount != NOBODY || o.rider != NOBODY { 0.55 } else { 1.0 })
+    // Whoever has just arrived is still hard from the fire.
+    let amount = amount * (if o.player && o.rank < DEVIL { 0.55 + 0.2 * o.rank.to_f32() } else { 1.0 }) * (if o.mount != NOBODY || o.rider != NOBODY { 0.55 } else { 1.0 })
     o.hp -= amount
     if o.kind == STEED && o.rider == NOBODY && o.act != STUN && o.hp < o.max_hp() * 0.4 {
         // Broken, but not dead: it kneels for whoever comes first.
@@ -800,14 +807,14 @@ fn World.hurt(mut w: World, v: u64, by: u32, amount: f32, kx: f32, ky: f32, kz: 
 }
 
 /// The victim's blood goes to everyone who drew it, by how much they drew. The god takes his part.
-fn World.kill(mut w: World, v: u64, by: u32) {
+pub fn World.kill(mut w: World, v: u64, by: u32) {
     let o = w.souls[v]
     if o.life != Life.Alive { return }
     w.souls[v].life = .Dying
     w.souls[v].begin(DEATH)
     w.souls[v].killer = by
     let b = breed(o.kind)
-    w.souls[v].back = if o.player { 2.5 } else { w.dice.between(b.soon, b.late) }
+    w.souls[v].back = if o.player { 1.0 } else { w.dice.between(b.soon, b.late) }
     if o.mount != NOBODY { w.unseat(v, false) }
     if o.rider != NOBODY { w.unseat(o.rider.to_u64(), true); w.souls[v].rider = NOBODY }
     if o.kind == BLOAT {
@@ -872,7 +879,7 @@ fn World.drink(mut w: World, i: u64, part: f32) {
 /// What is left of a body falls to the ground and stays.
 priv fn World.crumble(mut w: World, i: u64) {
     let s = w.souls[i]
-    let n = std.f32.clamp(9.0 * std.f32.pow(s.scale, 2.3), 9.0, if is_giant(s.kind) { 4200.0 } else { 700.0 }).to_u64() * (if is_giant(s.kind) { 3 } else { 1 })
+    let n = std.f32.clamp(9.0 * raised(s.scale, 2.3), 9.0, if is_giant(s.kind) { 4200.0 } else { 700.0 }).to_u64() * (if is_giant(s.kind) { 3 } else { 1 })
     for _ in 0..n {
         let r = girth_of(s.scale) * (if s.beast() { 2.1 * breed(s.kind).girth } else { 1.6 }) * std.f32.sqrt(w.dice.roll())
         let (sin, cos) = std.f32.sin_cos(w.dice.between(0.0, std.f32.TAU))
@@ -886,7 +893,7 @@ priv fn World.crumble(mut w: World, i: u64) {
 
 /// Claws a soul back out of the ground, on dry land and away from titans.
 priv fn World.rise(mut w: World, i: u64) {
-    let (x, y) = w.somewhere(if w.souls[i].player { 14 } else { 4 })
+    let (x, y) = w.somewhere(if w.souls[i].player { 24 } else { 4 }, w.souls[i].player)
     let old = w.souls[i]
     let z = height(w.ground.top, x, y)
     let yaw = w.dice.between(-3.1, 3.1)
@@ -895,7 +902,7 @@ priv fn World.rise(mut w: World, i: u64) {
         life: .Rising, act: BIRTH, body: Body { x, y, z, yaw }, want: Want { yaw }, player: old.player
         guard: if old.player { 3.2 } else { 1.5 }, mind, born: w.time, lives: old.lives.wrapping_add(1), killer: old.killer
         // Some demons were somebody before.
-        power: if old.player { 0.0 } else { std.f32.pow(w.dice.roll(), 6.0) * 9.0 }
+        power: if old.player { 0.0 } else { raised(w.dice.roll(), 6.0) * 9.0 }
     }
     w.souls[i].rank = rank_of(w.souls[i].power)
     w.souls[i].scale = scale_of(w.souls[i].power, w.souls[i].rank)
@@ -903,7 +910,27 @@ priv fn World.rise(mut w: World, i: u64) {
 }
 
 /// The driest, safest of a few random places.
-fn World.somewhere(mut w: World, tries: u64) -> (f32, f32) {
+/// How good a place is for something small: prey close by, and nobody else.
+priv fn World.calm(w: World, x: f32, y: f32) -> f32 {
+    let near: Vec<u32> = []
+    w.near(x, y, 55.0, mut near)
+    let prey: f32 = 0.0
+    let crowd: f32 = 0.0
+    for id in near {
+        let k = w.souls[id.to_u64()]
+        let d = std.f32.max(std.f32.abs(k.body.x - x), std.f32.abs(k.body.y - y))
+        if is_weak(k.kind) { if d < 30.0 { prey += 1.0 } }
+        // The strong are worth keeping away from while they are still specks.
+        else if k.rank >= DEVIL { crowd += 4.0 * k.rank.to_f32() * (1.2 - d / 55.0) }
+        else if d < 25.0 { crowd += 1.0 + k.rank.to_f32() }
+    }
+    let score = std.f32.min(prey, 10.0) * 1.5 - std.f32.min(crowd, 90.0) * 2.0
+    for l in w.lures { score += std.f32.min(std.f32.abs(l.x - x) + std.f32.abs(l.y - y), 70.0) * 0.1 }
+    score
+}
+
+/// Somewhere dry, away from the strong. `quiet` looks for a hiding place.
+fn World.somewhere(mut w: World, tries: u64, quiet: bool) -> (f32, f32) {
     let bx = WORLD / 2.0 + 30.0
     let by = WORLD / 2.0
     let best: f32 = -1000000.0
@@ -922,6 +949,7 @@ fn World.somewhere(mut w: World, tries: u64) -> (f32, f32) {
             let d = std.f32.sqrt((o.x - x) * (o.x - x) + (o.y - y) * (o.y - y))
             score += std.f32.min(d, 90.0) * 0.3
         }
+        if quiet { score += w.calm(x, y) }
         if score > best { best = score; bx = x; by = y }
     }
     (bx, by)
@@ -936,7 +964,19 @@ priv fn World.shove(mut w: World) {
         // Nothing touches a wyrm under the ground.
         if s.kind == WYRM && s.act == LEAP { continue }
         let r = girth_of(s.scale) * (if s.beast() { 0.8 * breed(s.kind).girth } else if s.mount != NOBODY { 1.4 } else { 1.0 })
-        w.near(s.body.x, s.body.y, r + 0.45, mut near)
+        // Most stand alone. This asks for everybody every tick, so it looks into the cells itself.
+        near.clear()
+        if is_giant(s.kind) { w.near(s.body.x, s.body.y, r + 0.45, mut near) } else {
+            let x0 = std.f32.clamp((s.body.x - r - 0.45) / CELL, 0.0, 127.0).to_u64()
+            let x1 = std.f32.clamp((s.body.x + r + 0.45) / CELL, 0.0, 127.0).to_u64()
+            let y0 = std.f32.clamp((s.body.y - r - 0.45) / CELL, 0.0, 127.0).to_u64()
+            let y1 = std.f32.clamp((s.body.y + r + 0.45) / CELL, 0.0, 127.0).to_u64()
+            for cy in y0..=y1 {
+                let last = cy * CELLS + x1 + 2
+                let to = if last < w.first.len() { w.first[last].to_u64() } else { w.filed }
+                for k in w.first[cy * CELLS + x0 + 1].to_u64()..to { if w.ids[k].to_u64() != i { near.push(w.ids[k]) } }
+            }
+        }
         for id in near {
             let v = id.to_u64()
             if v == i { continue }
@@ -1128,7 +1168,7 @@ priv fn World.watch_things(mut w: World) {
     if (w.next_relic <= 0.0 || w.tithe > price) && w.things.len() < most {
         w.next_relic = 9.0
         w.tithe = std.f32.max(w.tithe - price, 0.0)
-        let (x, y) = w.somewhere(10)
+        let (x, y) = w.somewhere(10, false)
         let k = w.dice.roll()
         let kind = if k < 0.2 { NAIL } else if k < 0.5 { MAW } else if k < 0.84 { SKULL } else { HORN }
         w.things.push(Thing { kind, owner: NOBODY, x, y, wait: 0.0, life: 90.0, laid: false })

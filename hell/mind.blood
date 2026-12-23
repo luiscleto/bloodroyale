@@ -49,6 +49,8 @@ priv fn World.choose(mut w: World, i: u64, mut s: Soul) {
         // Richer, closer and more wounded is better. Changing one's mind costs a little.
         let v = (1.0 + std.f32.sqrt(o.power)) * (1.6 - o.hp / o.max_hp()) / (d + 1.5) * (if id == s.mind.target { 1.5 } else { 1.0 })
         if o.guard > 0.5 { continue }
+        // Neither the weak nor somebody who has only just arrived is worth much of a walk.
+        if is_weak(o.kind) { v = v * 0.2 } else if s.overlooks(o, id) { v = v * 0.04 }
         if v > worth { worth = v; best = id }
     }
     s.mind.fleeing = dread_of != NOBODY
@@ -98,13 +100,13 @@ priv fn World.steer(mut w: World, i: u64, mut s: Soul) {
         let dy = o.body.y - me.y
         let d = std.f32.max(std.f32.sqrt(dx * dx + dy * dy), 0.01)
         let reach = reach_of(s.scale) + girth_of(o.scale)
-        s.want.yaw = std.f32.atan2(dy, dx)
+        s.want.yaw = bearing(dy, dx)
         if s.mind.fleeing {
             gx = -dx
             gy = -dy
-            s.want.yaw = std.f32.atan2(-dy, -dx)
+            s.want.yaw = bearing(-dy, -dx)
             if d < reach_of(o.scale) + 2.0 { buttons = buttons | B_DASH }
-            if s.relic == MAW || s.relic == SKULL { s.want.yaw = std.f32.atan2(dy, dx); buttons = buttons | B_RELIC }
+            if s.relic == MAW || s.relic == SKULL { s.want.yaw = bearing(dy, dx); buttons = buttons | B_RELIC }
         } else {
             // Circles a little instead of standing in front of the axe.
             let lean = if d < reach * 1.4 { 0.75 * s.mind.side } else { 0.12 * s.mind.side }
@@ -120,7 +122,7 @@ priv fn World.steer(mut w: World, i: u64, mut s: Soul) {
         s.want.far = d
     } else {
         s.mind.target = NOBODY
-        s.want.yaw = std.f32.atan2(gy, gx)
+        s.want.yaw = bearing(gy, gx)
         if (s.relic == NAIL || s.relic == HORN) && w.board[0] != NOBODY && w.souls[w.board[0].to_u64()].rank >= RANK_BEACON && w.dice.roll() < 0.004 { buttons = buttons | B_RELIC }
     }
     if s.mount == NOBODY && !s.mind.fleeing {

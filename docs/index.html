@@ -95,6 +95,11 @@ button.main:hover { background: #ff3b2c }
 #heads .r4 b, #heads .r5 b, #heads .r6 b { color: #ff5a45; font: 17px/1 Anton, Impact, sans-serif; text-transform: uppercase }
 #heads .r7 b { color: #ffc65c; font: 22px/1 Anton, Impact, sans-serif; text-transform: uppercase }
 #heads i { position: absolute; bottom: 0; left: -26px; width: 52px; height: 3px; background: linear-gradient(90deg, var(--red) calc(var(--hp) * 100%), #000a 0) }
+#watch { position: fixed; left: 50%; bottom: calc(max(18px, env(safe-area-inset-bottom)) + 92px); transform: translateX(-50%); display: none; gap: 10px; align-items: center; justify-content: center; flex-wrap: wrap; width: min(460px, calc(100vw - 24px)); text-align: center; z-index: 1 }
+[data-state=play][data-watch="1"] #watch, [data-state=play][data-watch="2"] #watch { display: flex }
+#watch p { flex: 1 0 100%; font-size: 12px; text-shadow: 0 1px 3px #000 } #watch button { min-width: 62px; min-height: 48px }
+[data-watch="1"] #next, [data-watch="2"] #next { color: var(--bone); font-size: 14px }
+[data-watch="1"] .arts, [data-watch="2"] .arts, [data-watch="1"] #aim, [data-watch="2"] #aim, [data-watch="1"] #thumbs button, [data-watch="2"] #thumbs button { display: none !important }
 #stats { position: fixed; left: 8px; bottom: 6px; font-size: 11px; color: #fff; text-shadow: 0 1px 2px #000; pointer-events: none }
 
 #thumbs { position: fixed; inset: 0; display: none; touch-action: none }
@@ -111,7 +116,8 @@ button.main:hover { background: #ff3b2c }
 #pause { position: fixed; display: none; right: max(12px, env(safe-area-inset-right)); padding: 8px 12px; z-index: 2 }
 @media (pointer: coarse) {
   [data-state=play] #thumbs, [data-state=play] #pause { display: block }
-  #hud .arts, .keys { display: none }
+  #hud .arts, .keys, #watch p { display: none }
+  #watch { bottom: calc(max(18px, env(safe-area-inset-bottom)) + 16px) }
   #map { width: 104px; height: 104px } #crowd { top: 124px; width: 104px; font-size: 9px }
   #pause { top: 158px }
   #side { width: 170px } #lords, #notes { font-size: 10.5px } #notes { margin-top: 6px }
@@ -135,7 +141,7 @@ dialog p { margin: 10px 0 16px; color: var(--dim) }
 #fail { position: fixed; left: 50%; top: 24px; transform: translateX(-50%); background: #3a0a09; border: 1px solid var(--red); padding: 12px 18px; z-index: 9; max-width: calc(100vw - 32px) }
 </style>
 </head>
-<body data-state="menu" data-rank="0" data-relic="0">
+<body data-state="menu" data-rank="0" data-relic="0" data-watch="0">
 <canvas id="hell"></canvas>
 <div id="hud">
   <div id="heads"></div>
@@ -154,19 +160,20 @@ dialog p { margin: 10px 0 16px; color: var(--dim) }
 <div id="thumbs"><div id="ring"><div id="knob"></div></div>
   <button data-push="1">Axe</button><button data-push="2">wave</button><button data-push="32">jump</button><button data-push="4">slam</button><button data-push="8">dash</button><button data-push="16">relic</button><button data-push="64">ride</button>
 </div>
+<div id="watch"><p>space: <span class="again"></span> &nbsp; click, or A and D: watch somebody else</p><button data-say="0" aria-label="watch the one before">&#9664;</button><button data-say="2" class="main again"></button><button data-say="1" aria-label="watch the next one">&#9654;</button></div>
 <button id="pause">menu</button>
 <main id="menu">
   <h1>Blood<span>Royale</span></h1>
   <p class="say">Kill, and drink what they were. Their bodies become the hills you fight on. Drink enough and you become a god, if the rest of Hell lets you.</p>
-  <div class="row"><input id="name" maxlength="16" placeholder="your name" autocomplete="off" spellcheck="false" aria-label="Your name"><button id="alone" class="main">Descend</button></div>
-  <form id="enter"><input id="where" placeholder="somebody's arena, like hell.example.com" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="Arena address"><button>join an arena</button></form>
+  <div class="row"><input id="name" maxlength="16" placeholder="your name" autocomplete="off" spellcheck="false" aria-label="Your name"><button id="alone" class="main">Descend</button><button id="look">watch</button></div>
+  <form id="enter"><input id="where" placeholder="somebody's arena, like hell.example.com" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="Arena address"><button>join an arena</button><button value="watch">watch it</button></form>
   <div id="here"></div>
   <div class="links"><button class="hall">hall of gods</button><button class="mute"></button></div>
 </main>
 <section id="paused">
   <h2>Hell goes on</h2>
   <div class="row"><button id="back" class="main">Go back in</button><button class="hall">hall of gods</button><button class="mute"></button><button id="leave">leave</button></div>
-  <dl class="keys"><dt>WASD</dt><dd>run</dd><dt>click</dt><dd>axe: hold for three blows, the last is the worst; in the air, spin</dd><dt>right click, F</dt><dd>blood wave, from Devil</dd><dt>E</dt><dd>leap and slam, from Tyrant</dd><dt>R</dt><dd>ride a steed that kneels, or get off</dd><dt>Shift</dt><dd>dash, or charge on a steed</dd><dt>Space</dt><dd>jump</dd><dt>Q</dt><dd>use a relic</dd><dt>wheel</dt><dd>nearer, farther</dd></dl>
+  <dl class="keys"><dt>WASD</dt><dd>run</dd><dt>click</dt><dd>axe: hold for three blows, the last is the worst; in the air, spin</dd><dt>right click, F</dt><dd>blood wave, from Devil</dd><dt>E</dt><dd>leap and slam, from Tyrant</dd><dt>R</dt><dd>ride a steed that kneels, or get off</dd><dt>Shift</dt><dd>dash, or charge on a steed</dd><dt>Space</dt><dd>jump</dd><dt>Q</dt><dd>use a relic</dd><dt>dead</dt><dd>space to rise again, click to watch somebody else</dd><dt>wheel</dt><dd>nearer, farther</dd></dl>
 </section>
 <dialog id="hall"><h2>Hall of gods</h2><p id="nogods">Nobody has done it here yet.</p><ol id="gods"></ol><form method="dialog"><button>close</button></form></dialog>
 <div id="fail" role="alert" hidden></div>

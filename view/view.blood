@@ -70,10 +70,14 @@ struct Note { text: str, left: f32, mine: bool }
 struct View {
     ready: bool
     id: u32, seed: u64, souls: u64
+    /// Whose eyes these are: the player's own, or somebody's it watches, and how much blood that one has.
+    eye: u32, eye_power: f32
     ground: royale.hell.Ground
     wet: Vec<u8>
     /// Tiles whose picture is out of date, in the order they went stale.
     stale: Vec<bool>
+    /// The highest column of each tile.
+    peak: Vec<u8>
     queue: Vec<u32>
     drying: u64
     seen: Vec<Seen>
@@ -121,9 +125,9 @@ struct Cue { sound: f32, gain: f32, pan: f32, rate: f32 }
 
 fn View.new(seed: u64) -> View {
     View {
-        ready: false, id: 0, seed: 0, souls: 0
+        ready: false, id: 0, eye: 0, eye_power: 0.0, seed: 0, souls: 0
         ground: royale.hell.Ground { seed: 0, base: [], top: [], kind: [], dirty: [], marked: [] }
-        wet: [], stale: [], queue: [], drying: 0, seen: [], told: [], me: Me {}, sent: [Sent {}; 64], seq: 0, owed: 0.0
+        wet: [], stale: [], peak: [], queue: [], drying: 0, seen: [], told: [], me: Me {}, sent: [Sent {}; 64], seq: 0, owed: 0.0
         want: royale.hell.Want {}, pressed: 0, time: 0.0, tide: 0.0, rite: 0.0, glory: -1.0, priest: royale.hell.NOBODY, tick: 0
         names: [], hall: "", board: [Lord {}; 8], marks: [], shots: [], rides: [], fires: [], globs: [], alive: 0, players: 0
         notes: [], title: "", sub: "", title_left: 0.0, bits: [], waves: [], rings: [], cues: []
@@ -131,8 +135,18 @@ fn View.new(seed: u64) -> View {
     }
 }
 
+/// Whether it looks through somebody else's eyes.
+fn View.watching(v: View) -> bool { v.eye != v.id && v.eye.to_u64() < v.seen.len() && v.seen[v.eye.to_u64()].known }
+
+/// Where everything is seen and heard from, and how big whoever stands there is.
+fn View.here(v: View) -> (royale.hell.Body, f32) {
+    if !v.watching() { return (v.me.body, v.me.shown) }
+    let s = v.seen[v.eye.to_u64()]
+    (royale.hell.Body { x: s.x, y: s.y, z: s.z, yaw: s.yaw }, s.scale)
+}
+
 fn View.name(v: View, id: u32) -> str {
-    if id == v.id && v.ready { return "you" }
+    if id == v.id && v.ready && id != royale.hell.NOBODY { return "you" }
     let i = id.to_u64()
     if i >= v.names.len() { return "the tide" }
     if v.names[i].len() > 0 { v.names[i].clone() } else { royale.hell.soul_name(v.seed, id, v.souls) }
@@ -229,6 +243,7 @@ priv fn View.hello(mut v: View, b: [u8]) {
     let tiles = royale.hell.TILES * royale.hell.TILES
     v.wet = Vec.filled(columns, 0u8)
     v.stale = Vec.filled(tiles, false)
+    v.peak = Vec.filled(tiles, 255u8)
     v.queue.clear()
     for t in 0..tiles { v.spoil(t) }
     v.seen = Vec.filled(v.souls, Seen {})
@@ -287,7 +302,7 @@ priv fn View.read_board(mut v: View, b: [u8]) {
 }
 
 priv fn View.snap(mut v: View, b: [u8]) {
-    if b.len() < 26 + 80 + 17 { return }
+    if b.len() < 26 + 80 + 23 { return }
     let tick = royale.hell.u32_at(b, 0)
     let ack = royale.hell.u16_at(b, 4)
     let f: [f32; 24] = [0.0; 24]
@@ -337,6 +352,9 @@ priv fn View.snap(mut v: View, b: [u8]) {
     m.mount = royale.hell.u16_at(b, tail + 14).to_u32()
     if m.mount.to_u64() >= v.seen.len() { m.mount = royale.hell.NOBODY }
     m.streak = b[tail + 16]
+    v.eye = royale.hell.u16_at(b, tail + 17).to_u32()
+    if v.eye.to_u64() >= v.seen.len() { v.eye = v.id }
+    v.eye_power = within(royale.hell.f32_at(b, tail + 19), 0.0, 1000000.0)
 
     // Starts from what the arena knows and does again whatever it hadn't heard.
     let now = body
@@ -370,7 +388,7 @@ priv fn View.snap(mut v: View, b: [u8]) {
     v.me = m
     v.compare(was)
 
-    let at: u64 = tail + 17
+    let at: u64 = tail + 23
     let next: u64 = 0
     while royale.hell.read_told(b, mut at, mut next, mut v.told) is .Some((i, acted)) { v.read_soul(i, acted, tick) }
 }
@@ -565,7 +583,7 @@ priv fn View.happen(mut v: View, b: [u8]) {
             v.rings.push(Ring { x, y, z: z + 0.25, r: f * 1.5, left: 0.7, secs: 0.7, r_: if boom { 4.5 } else { 2.4 }, g_: if boom { 1.6 } else { 0.3 }, b_: 0.15 })
             v.rubble(x, y, z, std.f32.clamp(f * 14.0, 40.0, 260.0).to_u64(), f)
             if boom { v.sparks(x, y, z + 0.5, 90) }
-            let m = v.me.body
+            let (m, _) = v.here()
             let d = std.f32.sqrt((m.x - x) * (m.x - x) + (m.y - y) * (m.y - y))
             v.shake = std.f32.min(v.shake + std.f32.max(0.9 - d / (f * 5.0), 0.0), 1.0)
         }
@@ -602,13 +620,13 @@ priv fn View.happen(mut v: View, b: [u8]) {
         royale.hell.E_ROAR => {
             v.hear_at(15, x, y, 1.0, 0.62)
             v.rings.push(Ring { x, y, z, r: f, left: 1.1, secs: 1.1, r_: 2.2, g_: 0.7, b_: 0.25 })
-            let m = v.me.body
+            let (m, _) = v.here()
             let d = std.f32.sqrt((m.x - x) * (m.x - x) + (m.y - y) * (m.y - y))
             v.shake = std.f32.min(v.shake + std.f32.max(1.0 - d / 70.0, 0.0), 1.0)
         }
         royale.hell.E_ARRIVE => {
             let (first, last) = halves(v.name(a))
-            let m = v.me.body
+            let (m, _) = v.here()
             let d = std.f32.sqrt((m.x - x) * (m.x - x) + (m.y - y) * (m.y - y))
             // Near, it is all there is. Far, it is news.
             if d < 110.0 { v.say(first, "$last, has climbed out of the ground", 4.0) } else { v.note("${v.name(a)} has climbed out of the ground", false) }
@@ -636,8 +654,9 @@ fn View.cue(mut v: View, sound: u32, gain: f32, pan: f32, rate: f32) {
 
 /// A sound somewhere in the arena, as heard from the camera.
 fn View.hear_at(mut v: View, sound: u32, x: f32, y: f32, gain: f32, rate: f32) {
-    let dx = x - v.me.body.x
-    let dy = y - v.me.body.y
+    let (me, _) = v.here()
+    let dx = x - me.x
+    let dy = y - me.y
     let d = std.f32.sqrt(dx * dx + dy * dy)
     let loud = gain / (1.0 + d * d * 0.004)
     if loud < 0.035 { return }

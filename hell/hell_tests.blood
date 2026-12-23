@@ -48,8 +48,9 @@ test "a rank outlives the blood that bought it, but not its owner" {
     assert w.souls[0].rank == HORROR
     assert w.souls[0].scale < big && w.souls[0].scale >= 1.0
     w.kill(0, NOBODY)
+    if w.souls[0].player { w.call(0) }
     for _ in 0..300u64 { w.step() }
-    assert w.souls[0].rank == BEAST
+    assert w.souls[0].up() && w.souls[0].rank == BEAST
 }
 
 test "ranks grow in every way that shows" {
@@ -310,9 +311,10 @@ test "blows come in threes, and a leap turns the next into a spin" {
 
 test "beasts are where their numbers say, and are never handed to a player" {
     let w = World.new(9, 2500)
-    let n: [u64; 8] = [0; 8]
+    let n: [u64; 10] = [0; 10]
     for s in w.souls { n[s.kind.to_u64()] += 1 }
-    assert n[DEMON.to_u64()] > 2200
+    assert n[DEMON.to_u64()] > 900 && n[DEMON.to_u64()] == seats(2500)
+    assert n[HUSK.to_u64()] + n[GRUB.to_u64()] > n[DEMON.to_u64()]
     assert n[HOUND.to_u64()] > n[STEED.to_u64()] && n[STEED.to_u64()] > n[BLOAT.to_u64()] && n[BLOAT.to_u64()] > n[WIDOW.to_u64()]
     for k in 5..8u64 { assert n[k] == 1 }
     for _ in 0..200u64 { let .Some(id) = w.join("x") else { break }; assert !w.souls[id.to_u64()].beast() }
@@ -343,4 +345,104 @@ test "fire burns its victims but not whoever lit it, and goes out" {
     for _ in 0..45u64 { w.step() }
     assert w.souls[1].hp < had && w.souls[0].hp >= w.souls[0].max_hp() - 0.01
     assert w.fires.len() == 0
+}
+
+test "the quick sums agree with the exact ones" {
+    for i in 1..400u64 {
+        let x = i.to_f32() * i.to_f32() * 0.01
+        for y in [0.1f32, 0.24, 0.3, 0.38, 1.1, 1.7, 2.3, 6.0] {
+            let exact = std.f32.pow(x, y)
+            assert std.f32.abs(raised(x, y) - exact) <= exact * 0.00002
+        }
+    }
+    for i in 0..720u64 {
+        let (sin, cos) = std.f32.sin_cos(i.to_f32() * 0.0087266)
+        assert std.f32.abs(turn(bearing(sin * 3.0, cos * 3.0), std.f32.atan2(sin, cos))) < 0.002
+    }
+    assert bearing(0.0, 0.0) == 0.0
+}
+
+test "a player stays dead until they ask, and a demon doesn't wait" {
+    let w = World.new(4, 300)
+    let id = w.join("Ann") ?? 0
+    let i = id.to_u64()
+    for _ in 0..60u64 { w.step() }
+    w.call(id)
+    assert !w.souls[i].wake
+    w.souls[i].guard = 0.0
+    w.kill(i, NOBODY)
+    for _ in 0..600u64 { w.step(); assert !w.souls[i].up() }
+    assert w.souls[i].life == Life.Gone
+    w.call(id)
+    for _ in 0..40u64 { w.step() }
+    assert w.souls[i].up() && w.souls[i].player && w.souls[i].power < 1.0
+    // Whoever leaves while dead gives their place back to Hell.
+    w.kill(i, NOBODY)
+    w.leave(id)
+    for _ in 0..300u64 { w.step(); if w.souls[i].up() { return } }
+    assert false
+}
+
+test "the dead watch whoever they like, and the living only see for themselves" {
+    let w = World.new(4, 700)
+    let v = Viewer.new(w.join("Ann") ?? 0)
+    let other = w.join("Bea") ?? 0
+    let out = std.bytes.Bytes.new()
+    for _ in 0..60u64 { w.step() }
+    w.listen(mut v, [P_LOOK, 1])
+    w.tell(mut v, mut out)
+    assert v.eye == v.id
+    w.souls[v.id.to_u64()].guard = 0.0
+    w.souls[other.to_u64()].guard = 0.0
+    w.kill(v.id.to_u64(), other)
+    // Bea lives through this whatever happens.
+    for _ in 0..60u64 { w.step(); w.souls[other.to_u64()].hp = 100000.0; w.souls[other.to_u64()].guard = 1.0 }
+    w.tell(mut v, mut out)
+    assert v.eye == other
+    // Round everybody worth seeing, and back again.
+    let n = w.sights().len()
+    assert n > 3
+    for _ in 0..n { w.listen(mut v, [P_LOOK, 1]); assert w.souls[v.eye.to_u64()].up() }
+    assert v.eye == other
+    w.listen(mut v, [P_LOOK, 1])
+    w.listen(mut v, [P_LOOK, 0])
+    assert v.eye == other
+    // Once those eyes close, others open.
+    w.souls[other.to_u64()].life = Life.Gone
+    w.tell(mut v, mut out)
+    assert v.eye != other && w.souls[v.eye.to_u64()].up()
+    w.listen(mut v, [P_RISE])
+    for _ in 0..60u64 { w.step() }
+    w.tell(mut v, mut out)
+    assert v.eye == v.id
+}
+
+test "watching takes nobody's place, and whoever watches may still join" {
+    let w = World.new(4, 300)
+    let v = Viewer.new(NOBODY)
+    let out = std.bytes.Bytes.new()
+    w.tell(mut v, mut out)
+    for _ in 0..200u64 { w.step() }
+    for packet in [[P_WANT, 0, 0, 0, 0, 0, 0, 0, 0], [P_RISE, 0, 0, 0, 0, 0, 0, 0, 0], [P_LOOK, 1, 0, 0, 0, 0, 0, 0, 0]] { for n in 0..10u64 { w.listen(mut v, packet[0..n]) } }
+    w.tell(mut v, mut out)
+    assert v.id == NOBODY && v.eye != NOBODY
+    for s in w.souls { assert !s.player }
+    w.listen(mut v, [P_JOIN, 65, 110, 110])
+    assert v.id != NOBODY && w.souls[v.id.to_u64()].player && w.name(v.id) == "Ann"
+    let id = v.id
+    w.listen(mut v, [P_JOIN, 66])
+    assert v.id == id && w.name(id) == "Ann"
+}
+
+test "nobody bothers a newcomer who bothers nobody" {
+    let ann = Soul { player: true, life: .Alive }
+    let brute = Soul { life: .Alive }
+    assert brute.overlooks(ann, 5)
+    brute.remember(5, 10.0)
+    assert !brute.overlooks(ann, 5) && brute.overlooks(ann, 6)
+    ann.rank = DEVIL
+    assert !brute.overlooks(ann, 6)
+    ann.rank = BEAST
+    ann.player = false
+    assert !brute.overlooks(ann, 6)
 }

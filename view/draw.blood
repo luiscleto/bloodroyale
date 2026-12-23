@@ -21,6 +21,8 @@ struct Camera {
 const SOUL_FLOATS: u64 = 16
 const CUBE_FLOATS: u64 = 8
 const FX_FLOATS: u64 = 12
+/// Seven ranks of demon by four cuts, then nine kinds of beast by four.
+const LISTS: u64 = 64
 
 const SUN: [f32; 3] = [0.5298, -0.3885, 0.7539]
 
@@ -67,6 +69,7 @@ fn View.act(mut v: View, mut out: std.bytes.Bytes) {
 }
 
 fn View.move_all(mut v: View, dt: f32) {
+    let (here, _) = v.here()
     for i in 0..v.seen.len() {
         if !v.seen[i].known { continue }
         let s = v.seen[i]
@@ -94,7 +97,7 @@ fn View.move_all(mut v: View, dt: f32) {
             // Each foot falls twice a turn.
             let before = std.f32.rem_euclid(s.phase - run * dt * 1.75 / s.scale, std.f32.TAU)
             if (before < std.f32.PI) != (s.phase < std.f32.PI) {
-                let d = royale.hell.far(v.me.body, royale.hell.Body { x: s.x, y: s.y })
+                let d = royale.hell.far(here, royale.hell.Body { x: s.x, y: s.y })
                 v.hear_at(10, s.x, s.y, 0.7, 0.7)
                 v.rubble(s.x, s.y, s.z, 16, 5.0)
                 v.shake = std.f32.min(v.shake + std.f32.max(0.55 - d / 90.0, 0.0), 1.0)
@@ -110,7 +113,7 @@ fn View.move_all(mut v: View, dt: f32) {
     for i in 0..v.seen.len() {
         let s = v.seen[i]
         if !s.known || s.kind == royale.hell.DEMON { continue }
-        let d = royale.hell.far(v.me.body, royale.hell.Body { x: s.x, y: s.y })
+        let d = royale.hell.far(here, royale.hell.Body { x: s.x, y: s.y })
         if royale.hell.is_giant(s.kind) && s.act != royale.hell.DEATH && d < least { least = d; v.foe = i.to_u32() }
         if s.kind == royale.hell.STEED && s.act == royale.hell.STUN && s.rider == royale.hell.NOBODY && v.me.mount == royale.hell.NOBODY && v.me.life == 2 && d < 2.6 + 1.2 * v.me.scale + royale.hell.girth_of(s.scale) { v.offer = i.to_u32() }
     }
@@ -138,7 +141,7 @@ fn View.move_all(mut v: View, dt: f32) {
     if v.foe != royale.hell.NOBODY && v.dice.roll() < dt * 0.16 { v.bolt = v.dice.between(0.5, 1.0); v.cue(10, 0.5, v.dice.between(-0.6, 0.6), 0.45) }
     v.shake = v.shake * std.f32.exp(-4.5 * dt)
     v.heat = v.heat * std.f32.exp(-0.16 * dt)
-    v.gone = royale.hell.chase(v.gone, if m.life == 0 || m.life == 3 { 1.0 } else { 0.0 }, 2.5, dt)
+    v.gone = royale.hell.chase(v.gone, if (m.life == 0 || m.life == 3) && !v.watching() { 1.0 } else { 0.0 }, 2.5, dt)
     v.title_left -= dt
     for n in mut v.notes { n.left -= dt }
     v.notes.retain { n => n.left > 0.0 }
@@ -168,8 +171,17 @@ fn View.aim(mut v: View, part: f32, w: f32, h: f32, dt: f32) {
     let size = v.me.shown
     let fx = x
     let fy = y
-    let fz = z + 1.75 * size + 0.35 * v.me.saddle
-    if v.gone > 0.3 && v.me.killer != v.id {
+    let saddle = v.me.saddle
+    if v.watching() {
+        let s = v.seen[v.eye.to_u64()]
+        size = s.scale
+        saddle = if s.steed != royale.hell.NOBODY { saddle_of(s.scale, v.seen[s.steed.to_u64()].scale) } else { 0.0 }
+        fx = s.x
+        fy = s.y
+        z = s.z + saddle
+    }
+    let fz = z + 1.75 * size + 0.35 * saddle
+    if !v.watching() && v.gone > 0.3 && v.me.killer != v.id {
         // The dead watch whoever drank them.
         if v.where_is(v.me.killer) is .Some(at) { let k = (v.gone - 0.3) * 1.3; fx = royale.hell.mix(x, at.0, k); fy = royale.hell.mix(y, at.1, k); fz = royale.hell.mix(fz, at.2 + 1.6 * at.3, k); size = std.f32.max(size, at.3) }
     }
@@ -187,7 +199,7 @@ fn View.aim(mut v: View, part: f32, w: f32, h: f32, dt: f32) {
     c.feet = royale.hell.chase(c.feet, z, 16.0, dt)
     fz = c.level
 
-    let back = (3.4 + 3.1 * size + 1.9 * v.me.saddle) * c.far * (if h > w { 1.25 } else { 1.0 })
+    let back = (3.4 + 3.1 * size + 1.9 * saddle) * c.far * (if h > w { 1.25 } else { 1.0 })
     // Over the right shoulder.
     let side = 0.55 * size
     // Slides in when a hill is in the way.
@@ -278,12 +290,13 @@ fn View.uniforms(v: View, w: f32, h: f32, mut out: [f32]) {
     put(mut out, 18, v.bolt * std.f32.abs(std.f32.sin(v.clock * 31.0)), 0.0, 0.0, 0.0)
 }
 
-fn View.shadow_reach(v: View) -> f32 { 30.0 + 9.0 * v.me.shown }
+fn View.shadow_reach(v: View) -> f32 { let (_, big) = v.here(); 30.0 + 9.0 * big }
 
 fn View.shadow_at(v: View) -> [f32; 3] {
     let r = v.shadow_reach() * 0.55
     let flat = std.f32.max(std.f32.sqrt(v.cam.f[0] * v.cam.f[0] + v.cam.f[1] * v.cam.f[1]), 0.1)
-    [v.me.body.x + v.cam.f[0] / flat * r, v.me.body.y + v.cam.f[1] / flat * r, v.me.body.z]
+    let (me, _) = v.here()
+    [me.x + v.cam.f[0] / flat * r, me.y + v.cam.f[1] / flat * r, me.z]
 }
 
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
@@ -317,16 +330,25 @@ fn View.patches(v: View, mut out: [f32]) -> (u64, u64) {
         let half = size.to_f32() * 0.25
         let mx = x.to_f32() * 0.5 + half
         let my = y.to_f32() * 0.5 + half
-        if size <= 256 && !v.cam.sees(mx, my, 30.0, half * 1.5 + 34.0) { continue }
+        if size <= 64 {
+            // Small pieces know how high they are.
+            let tall: u8 = 0
+            for oy in 0..size / 16 { for ox in 0..size / 16 { tall = std.num.max(tall, v.peak[(y / 16 + oy) * 64 + x / 16 + ox]) } }
+            let up = tall.to_f32() * 0.25
+            if !v.cam.sees(mx, my, up, std.f32.sqrt(2.0 * half * half + up * up) + 0.5) { continue }
+        } else if size <= 256 && !v.cam.sees(mx, my, 30.0, half * 1.5 + 34.0) { continue }
         let dx = std.f32.max(std.f32.abs(mx - v.cam.x) - half, 0.0)
         let dy = std.f32.max(std.f32.abs(my - v.cam.y) - half, 0.0)
         let d = std.f32.sqrt(dx * dx + dy * dy)
         if size > 16 && d < size.to_f32() * 0.5 * near {
             let s = size / 2
-            work.push((x, y, s))
-            work.push((x + s, y, s))
-            work.push((x, y + s, s))
-            work.push((x + s, y + s, s))
+            // The nearest quarter is taken up first, so that what it hides is never shaded.
+            let ex = if v.cam.x > mx { s } else { 0 }
+            let ey = if v.cam.y > my { s } else { 0 }
+            work.push((x + s - ex, y + s - ey, s))
+            work.push((x + s - ex, y + ey, s))
+            work.push((x + ex, y + s - ey, s))
+            work.push((x + ex, y + ey, s))
             continue
         }
         if (n + 1) * 4 > out.len() { break }
@@ -354,9 +376,9 @@ fn View.patches(v: View, mut out: [f32]) -> (u64, u64) {
 
 /// Demons on screen by cut, nearest first, and within a cut by rank: writes 16 numbers each and
 /// returns how many of each.
-fn View.demons(mut v: View, part: f32, mut out: [f32], mut fx: Vec<f32>) -> [u64; 56] {
+fn View.demons(mut v: View, part: f32, mut out: [f32], mut fx: Vec<f32>) -> [u64; 64] {
     let lists: Vec<Vec<f32>> = []
-    for _ in 0..56u64 { lists.push([]) }
+    for _ in 0..LISTS { lists.push([]) }
     let close: u64 = 0
     let c = v.cam
     let sharp = 0.45 + 0.55 * v.quality
@@ -396,9 +418,9 @@ fn View.demons(mut v: View, part: f32, mut out: [f32], mut fx: Vec<f32>) -> [u64
             lists[list].push(x)
         }
     }
-    let counts: [u64; 56] = [0; 56]
+    let counts: [u64; 64] = [0; 64]
     let at: u64 = 0
-    for k in 0..56u64 {
+    for k in 0..LISTS {
         let n = std.num.min(lists[k].len(), (out.len() - at) / SOUL_FLOATS * SOUL_FLOATS)
         for j in 0..n { out[at + j] = lists[k][j] }
         at += n

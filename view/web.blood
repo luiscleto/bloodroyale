@@ -43,7 +43,7 @@ pub fn view_act(handle: u64, mut out: [u8]) -> u32 {
 pub fn view_frame(handle: u64, now: [f32], mut uni: [f32], mut land: [f32], mut souls: [f32], mut cubes: [f32], mut fx: [f32], mut cues: [f32], mut said: [f32]) {
     let .Some(v) = std.hot.try_box_take<View>(handle) else { return }
     defer { std.hot.box_put<View>(handle, move v) }
-    if !v.ready || now.len() < 11 || uni.len() < 96 || said.len() < 100 { if said.len() > 24 { said[24] = 0.0 }; return }
+    if !v.ready || now.len() < 11 || uni.len() < 96 || said.len() < 40 + LISTS { if said.len() > 24 { said[24] = 0.0 }; return }
     let dt = std.f32.clamp(now[0], 0.001, 0.1)
     let part = std.f32.clamp(now[1], 0.0, 1.0)
     v.quality = std.f32.clamp(now[4], 0.0, 1.0)
@@ -74,15 +74,19 @@ pub fn view_frame(handle: u64, now: [f32], mut uni: [f32], mut land: [f32], mut 
     v.cues.clear()
 
     let m = v.me
-    for k in 0..56u64 { said[40 + k] = counts[k].to_f32() }
+    // Whoever is watched has their bars shown instead.
+    let on = v.watching()
+    let power = if on { v.eye_power } else { m.power }
+    let rank = if on { v.seen[v.eye.to_u64()].rank } else { m.rank }
+    for k in 0..LISTS { said[40 + k] = counts[k].to_f32() }
     said[4] = (n_cubes / CUBE_FLOATS).to_f32()
     said[5] = seen.to_f32()
     said[6] = shade.to_f32()
     said[7] = (n_fx / FX_FLOATS).to_f32()
-    said[8] = std.f32.clamp(m.hp / m.most, 0.0, 1.0)
-    let next = if m.rank >= royale.hell.TITAN { royale.hell.GODHOOD } else { royale.hell.RANK_AT[m.rank.to_u64() + 1] }
-    let floor = royale.hell.RANK_AT[std.num.min(m.rank, 5).to_u64()]
-    said[9] = std.f32.clamp((m.power - floor) / (next - floor), 0.0, 1.0)
+    said[8] = if on { v.seen[v.eye.to_u64()].hp } else { std.f32.clamp(m.hp / m.most, 0.0, 1.0) }
+    let next = if rank >= royale.hell.TITAN { royale.hell.GODHOOD } else { royale.hell.RANK_AT[rank.to_u64() + 1] }
+    let floor = royale.hell.RANK_AT[std.num.min(rank, 5).to_u64()]
+    said[9] = std.f32.clamp((power - floor) / (next - floor), 0.0, 1.0)
     said[10] = m.cool_wave / 2.4
     said[11] = m.cool_slam / 6.0
     said[12] = m.cool_dash / 2.2
@@ -102,11 +106,13 @@ pub fn view_frame(handle: u64, now: [f32], mut uni: [f32], mut land: [f32], mut 
     said[26] = std.f32.clamp(1.0 - (m.body.z - v.tide) / 9.0, 0.0, 1.0)
     said[27] = v.alive.to_f32()
     said[28] = v.players.to_f32()
-    said[29] = if v.priest == v.id { 1.0 } else { 0.0 }
+    said[29] = if v.priest == v.id && v.id != royale.hell.NOBODY { 1.0 } else { 0.0 }
     said[30] = if m.mount != royale.hell.NOBODY { 2.0 } else if v.offer != royale.hell.NOBODY { 1.0 } else { 0.0 }
     said[31] = if v.foe != royale.hell.NOBODY { v.seen[v.foe.to_u64()].hp } else { -1.0 }
     said[32] = if m.mount != royale.hell.NOBODY { v.seen[m.mount.to_u64()].hp } else { 0.0 }
     said[33] = m.streak.to_f32()
+    // 1 for the dead who watch, 2 for those who only came to watch.
+    said[34] = if v.id == royale.hell.NOBODY { 2.0 } else if m.life == 0 { 1.0 } else { 0.0 }
 }
 
 /// Embers that hang in the air wherever the camera is.
@@ -136,10 +142,13 @@ pub fn view_tiles(handle: u64, mut ids: [u32], mut px: [u32]) -> u32 {
         ids[k] = v.queue[k]
         v.stale[t] = false
         let first = t / 64 * 16 * 1024 + t % 64 * 16
+        let peak: u8 = 0
         for j in 0..256u64 {
             let i = first + j / 16 * 1024 + j % 16
+            peak = std.num.max(peak, v.ground.top[i])
             px[k * 256 + j] = v.ground.top[i].to_u32() | (v.ground.base[i].to_u32() << 8) | (v.ground.kind[i].to_u32() << 16) | (v.wet[i].to_u32() << 24)
         }
+        v.peak[t] = peak
     }
     let rest: Vec<u32> = []
     for k in n..v.queue.len() { rest.push(v.queue[k]) }
@@ -157,13 +166,14 @@ pub fn view_map(handle: u64, side: u32, mut px: [u32]) {
     let wide: f32 = 150.0
     let (sin, cos) = std.f32.sin_cos(v.cam.yaw)
     let half = side.to_f32() / 2.0
+    let (me, _) = v.here()
     for y in 0..n {
         for x in 0..n {
             let u = (x.to_f32() + 0.5 - half) / half
             let w = (half - y.to_f32() - 0.5) / half
             if u * u + w * w > 1.0 { px[y * n + x] = 0; continue }
-            let wx = v.me.body.x + (cos * w + sin * u) * wide
-            let wy = v.me.body.y + (sin * w - cos * u) * wide
+            let wx = me.x + (cos * w + sin * u) * wide
+            let wy = me.y + (sin * w - cos * u) * wide
             if wx < 0.0 || wy < 0.0 || wx > 511.0 || wy > 511.0 { px[y * n + x] = 0xd0000000; continue }
             let i = royale.hell.column(wx, wy)
             let h = v.ground.top[i].to_f32() * 0.5
@@ -178,7 +188,7 @@ pub fn view_map(handle: u64, side: u32, mut px: [u32]) {
     for l in v.board { if l.id != royale.hell.NOBODY && l.id != v.id && l.rank >= royale.hell.RANK_BEACON { v.dot_map(mut px, n, l.x, l.y, wide, 0xff3040ff, 2) } }
     // The altar, and the player.
     v.dot_map(mut px, n, 256.0, 256.0, wide, 0xff30a0ff, 2)
-    v.dot_map(mut px, n, v.me.body.x, v.me.body.y, wide, 0xffffffff, 1)
+    v.dot_map(mut px, n, me.x, me.y, wide, 0xffffffff, 1)
 }
 
 priv fn tint(r: f32, g: f32, b: f32) -> u32 {
@@ -188,8 +198,9 @@ priv fn tint(r: f32, g: f32, b: f32) -> u32 {
 /// A spot on the map. Whatever lies outside it is held at the rim.
 priv fn View.dot_map(v: View, mut px: [u32], n: u64, x: f32, y: f32, wide: f32, colour: u32, size: i64) {
     let (sin, cos) = std.f32.sin_cos(v.cam.yaw)
-    let dx = (x - v.me.body.x) / wide
-    let dy = (y - v.me.body.y) / wide
+    let (me, _) = v.here()
+    let dx = (x - me.x) / wide
+    let dy = (y - me.y) / wide
     let u = dx * sin - dy * cos
     let w = dx * cos + dy * sin
     let r = std.f32.sqrt(u * u + w * w)
@@ -214,11 +225,12 @@ pub fn view_words(handle: u64, mut out: [u8]) -> u32 {
     defer { std.hot.box_put<View>(handle, move v) }
     let s = ""
     let m = v.me
+    let on = v.watching()
     let goal = if m.rank >= royale.hell.TITAN { 6666u64 } else { royale.hell.RANK_AT[m.rank.to_u64() + 1].to_u64() }
     let next = if m.rank >= royale.hell.TITAN { "godhood" } else { royale.hell.rank_name(m.rank + 1) }
-    s.push("rank\t${royale.hell.rank_name(m.rank)}\n")
-    s.push("blood\t${m.power.to_u64()}\n")
-    s.push("next\t$next at $goal\n")
+    s.push("rank\t${royale.hell.rank_name(if on { v.seen[v.eye.to_u64()].rank } else { m.rank })}\n")
+    s.push("blood\t${(if on { v.eye_power } else { m.power }).to_u64()}\n")
+    s.push("next\t${if on { "watching ${v.name(v.eye)}" } else { "$next at $goal" }}\n")
     s.push("title\t${if v.title_left > 0.0 { v.title.clone() } else { "" }}\n")
     s.push("sub\t${if v.title_left > 0.0 { v.sub.clone() } else { "" }}\n")
     let (relic, _) = relic_words(m.relic)
@@ -280,6 +292,18 @@ pub fn view_join(name: [u8], mut out: [u8]) -> u32 {
     b.push_byte(royale.hell.P_JOIN)
     b.push_str(royale.hell.tidy(std.bytes.to_str(name) ?? ""))
     copy(b.view_of(), mut out)
+}
+
+/// The other things to say, by number: look through the pair of eyes before (0) or the next (1),
+/// rise (2), or come in only to watch (3).
+@export("view_say")
+pub fn view_say(what: u32, mut out: [u8]) -> u32 {
+    match what {
+        0 => copy([royale.hell.P_LOOK, 0], mut out)
+        1 => copy([royale.hell.P_LOOK, 1], mut out)
+        2 => copy([royale.hell.P_RISE], mut out)
+        _ => copy([royale.hell.P_WATCH], mut out)
+    }
 }
 
 @export("view_shader")

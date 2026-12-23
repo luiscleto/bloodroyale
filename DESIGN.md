@@ -31,6 +31,11 @@ VORR, the Thirst, is our own god. No Warhammer names, symbols or quotes.
 8. **A steed is taken, not given.** Below 40% health it kneels, and the blow that breaks it never kills it. The
    rider moves; the steed is carried along at the rider's size. Both take 55% of a blow. Kill the steed and the
    rider falls, stunned.
+9. **The new are left alone.** A player below Devil is overlooked by every mind it hasn't struck, takes 55 to 75%
+   of a blow, and is born where prey is near and the strong are far. Behemoths don't climb out beside one. Over
+   half of all souls are husks and grubs, which demons hardly bother with.
+10. **The dead choose.** A player stays dead until they ask to rise. Until then they see through whoever drank
+   them, or whoever they pick. The living only ever see for themselves, so nobody can scout.
 
 ## Parts
 
@@ -53,8 +58,8 @@ World.new(seed: u64, souls: u64) -> World            // `souls` slots, all demon
 World.step(mut w)                                    // one tick, TICK = 1/30 s
 World.join(mut w, name: str) -> Option<u32>          // takes over a weak demon; .None when full
 World.leave(mut w, id: u32)                          // a mind takes it back
-World.hear(mut w, id: u32, packet: [u8])             // one frame from a player; bad ones are ignored
-Viewer.new(id: u32) -> Viewer                        // what one connection has been told
+World.listen(mut w, mut v: Viewer, packet: [u8])     // one frame from a player or a watcher; bad ones are ignored
+Viewer.new(id: u32) -> Viewer                        // what one connection has been told. NOBODY only watches
 World.tell(w, mut v: Viewer, mut out: std.bytes.Bytes)   // appends one frame. `w` is only read, so
                                                      // different viewers can be told in parallel
 World.ascent(mut w) -> Option<Ascent>                // once, when a player becomes a god
@@ -68,5 +73,15 @@ are sent. The tests hold the two memories equal, bit for bit. Change `VERSION` i
 
 Tell each viewer every second tick. Skipping a viewer whose socket is behind is always safe: `Viewer`
 remembers what it still owes them.
+
+A viewer has an `id`, the soul it plays, and an `eye`, the soul it sees through. `World.tell` centres everything on
+the eye. Every soul is written down once a tick for all viewers, in `World.lines`.
+
+`years SOULS MINUTES novice` plays beginners who only know the axe. At 2,500 souls their lives last about 25
+seconds, and four in five reach Monster.
+
+Drawing: ground is drawn nearest first so that what it hides is never shaded, small pieces of it are skipped by
+how high they really are, noise comes from a 64-cube texture instead of sums, and shadows use the next coarser
+model.
 
 Scale reached: 2,500 souls in a tab, 10,000 souls with 1,000 players on a laptop server.

@@ -14,6 +14,11 @@ pub const WIDOW: u8 = 4
 pub const COLOSSUS: u8 = 5
 pub const WYRM: u8 = 6
 pub const QUEEN: u8 = 7
+/// The weak, and there are many. A husk is a body nobody finished: slow, and it hardly bites.
+pub const HUSK: u8 = 8
+/// A maggot fat with somebody's blood. It can only crawl away.
+pub const GRUB: u8 = 9
+pub const KINDS: u64 = 10
 
 /// What a kind of beast is like. Sizes are in demons: 1 is as big as a fresh one.
 @derive(Copy)
@@ -36,11 +41,15 @@ pub fn breed(kind: u8) -> Breed {
         COLOSSUS => Breed { small: 8.0, large: 9.0, hp: 7.0, bite: 0.38, speed: 0.72, reach: 1.15, girth: 1.6, climb: 24.0, sight: 60.0, blood: 1300.0, soon: 150.0, late: 420.0, rank: 5 }
         WYRM => Breed { small: 7.5, large: 9.0, hp: 4.5, bite: 0.36, speed: 1.7, reach: 1.35, girth: 0.9, climb: 40.0, sight: 90.0, blood: 1000.0, soon: 150.0, late: 420.0, rank: 5 }
         QUEEN => Breed { small: 6.0, large: 7.5, hp: 5.5, bite: 0.36, speed: 0.95, reach: 1.2, girth: 1.6, climb: 14.0, sight: 60.0, blood: 1100.0, soon: 150.0, late: 420.0, rank: 5 }
+        HUSK => Breed { small: 0.8, large: 1.2, hp: 0.42, bite: 0.24, speed: 0.5, reach: 0.9, girth: 0.9, climb: 1.5, sight: 9.0, blood: 1.2, soon: 3.0, late: 14.0, rank: 0 }
+        GRUB => Breed { small: 0.7, large: 1.25, hp: 0.3, bite: 0.0, speed: 0.4, reach: 0.8, girth: 1.1, climb: 1.4, sight: 8.0, blood: 1.6, soon: 3.0, late: 14.0, rank: 0 }
         _ => Breed { small: 1.0, large: 1.0, hp: 1.0, bite: 1.0, speed: 1.0, reach: 1.0, girth: 1.0, climb: 1.0, sight: 14.0, blood: 0.0, soon: 0.5, late: 3.0, rank: 0 }
     }
 }
 
-pub fn is_giant(kind: u8) -> bool { kind >= COLOSSUS }
+pub fn is_giant(kind: u8) -> bool { kind >= COLOSSUS && kind <= QUEEN }
+/// Prey for whoever has just arrived. Everybody else has better things to do.
+pub fn is_weak(kind: u8) -> bool { kind == HUSK || kind == GRUB }
 
 /// What soul number `i` of `souls` is. The last few numbers are beasts, the rarest last of all.
 pub fn kind_of(i: u64, souls: u64) -> u8 {
@@ -49,11 +58,19 @@ pub fn kind_of(i: u64, souls: u64) -> u8 {
     let giants: u64 = if souls < 600 { 1 } else if souls < 5000 { 3 } else { 6 }
     if k < giants { return COLOSSUS + (k % 3).to_u8() }
     k -= giants
-    for (kind, per) in [(WIDOW, 160u64), (BLOAT, 110), (STEED, 40), (HOUND, 22)] {
-        if k < souls / per { return kind }
-        k -= souls / per
+    for (kind, share) in [(WIDOW, 6u64), (BLOAT, 9), (STEED, 25), (HOUND, 40), (HUSK, 260), (GRUB, 260)] {
+        let n = souls * share / 1000
+        if k < n { return kind }
+        k -= n
     }
     DEMON
+}
+
+/// How many souls are demons, and so how many could be players.
+pub fn seats(souls: u64) -> u64 {
+    let n: u64 = 0
+    for i in 0..souls { if kind_of(i, souls) == DEMON { n += 1 } }
+    n
 }
 
 /// What anybody is called, player or not.
@@ -66,6 +83,8 @@ pub fn soul_name(seed: u64, id: u32, souls: u64) -> str {
         STEED => return "a nightmare"
         BLOAT => return "a bloat"
         WIDOW => return "a widow"
+        HUSK => return "a husk"
+        GRUB => return "a grub"
         _ => ()
     }
     let a = ["Urgoth", "Mawdrun", "Skaldreth", "Ghorum", "Ysmarag", "Ozkhul", "Thraxxa", "Belguur", "Nahemoth", "Carcoss", "Vhulgrim", "Izzareth", "Drommok", "Sathkra", "Gnashul", "Morgaunt"]
@@ -84,7 +103,7 @@ pub fn secs_of(kind: u8, act: u8, scale: f32) -> f32 {
     if is_giant(kind) {
         return match act { SWING => 1.5, SLAM => 1.6, SPIT => 1.7, CHARGE => 3.2, LEAP => 10.0, _ => 1.0 }
     }
-    match act { SWING => 0.55 * std.f32.pow(scale, 0.3), LEAP => 2.0, CHARGE => 1.0, SPIT => 0.8, _ => 1.0 }
+    match act { SWING => (if kind == HUSK { 1.1 } else { 0.55 }) * raised(scale, 0.3), LEAP => 2.0, CHARGE => 1.0, SPIT => 0.8, _ => 1.0 }
 }
 
 /// Fire that stays on the ground for a while.
@@ -226,8 +245,8 @@ fn World.prowl(mut w: World, i: u64) {
     let b = breed(s.kind)
     s.mind.next -= TICK
     if s.mind.next <= 0.0 {
-        s.mind.next = w.dice.between(0.25, 0.5)
-        w.scent(i, mut s, b)
+        s.mind.next = if is_weak(s.kind) { w.dice.between(0.5, 1.0) } else { w.dice.between(0.25, 0.5) }
+        if is_weak(s.kind) { w.nuzzle(i, mut s, b) } else { w.scent(i, mut s, b) }
     }
     let target = s.mind.target
     let hunting = target != NOBODY && w.souls[target.to_u64()].up()
@@ -239,7 +258,8 @@ fn World.prowl(mut w: World, i: u64) {
     let d = std.f32.max(std.f32.sqrt(dx * dx + dy * dy), 0.01)
     let ux = dx / d
     let uy = dy / d
-    s.want.yaw = std.f32.atan2(uy, ux)
+    if s.kind == GRUB && hunting { ux = -ux; uy = -uy }
+    s.want.yaw = bearing(uy, ux)
     let run: f32 = if hunting { 1.0 } else if is_giant(s.kind) { 0.6 } else { 0.45 }
     if s.act == IDLE && hunting {
         let edge = d - girth_of(w.souls[target.to_u64()].scale) - 0.42 * b.girth * s.scale
@@ -279,6 +299,23 @@ fn World.prowl(mut w: World, i: u64) {
 }
 
 /// Finds something to eat, or somewhere to go.
+/// The weak only know what is right beside them, and stay near where they came from.
+priv fn World.nuzzle(mut w: World, i: u64, mut s: Soul, b: Breed) {
+    s.mind.target = NOBODY
+    let near: Vec<u32> = []
+    w.near(s.body.x, s.body.y, b.sight, mut near)
+    let least = b.sight
+    for id in near {
+        let o = w.souls[id.to_u64()]
+        if o.beast() || o.guard > 0.5 { continue }
+        let d = far(o.body, s.body)
+        if d < least { least = d; s.mind.target = id }
+    }
+    if s.mind.target != NOBODY || w.dice.roll() > 0.15 { return }
+    s.mind.gx = std.f32.clamp(s.body.x + w.dice.between(-12.0, 12.0), 34.0, WORLD - 34.0)
+    s.mind.gy = std.f32.clamp(s.body.y + w.dice.between(-12.0, 12.0), 34.0, WORLD - 34.0)
+}
+
 priv fn World.scent(mut w: World, i: u64, mut s: Soul, b: Breed) {
     let giant = is_giant(s.kind)
     s.mind.target = NOBODY
@@ -288,13 +325,13 @@ priv fn World.scent(mut w: World, i: u64, mut s: Soul, b: Breed) {
     let worth: f32 = 0.0
     for id in near {
         let o = w.souls[id.to_u64()]
-        if id.to_u64() == i || o.kind == s.kind || o.guard > 0.5 || o.rider != NOBODY || (o.kind == WIDOW && s.kind == QUEEN) { continue }
+        if id.to_u64() == i || o.kind == s.kind || o.guard > 0.5 || o.rider != NOBODY || (o.kind == WIDOW && s.kind == QUEEN) || is_weak(o.kind) { continue }
         // Beasts mostly leave each other alone.
         if o.beast() && !giant && w.dice.roll() < 0.8 { continue }
         let d = far(o.body, s.body)
         if d > b.sight { continue }
         // A giant looks for whoever is worth the trouble.
-        let v = (if giant { 1.0 + o.scale } else { 1.6 - 0.1 * o.scale }) * (if o.player { 1.25 } else { 1.0 }) / (d + 4.0)
+        let v = (if giant { 1.0 + o.scale } else { 1.6 - 0.1 * o.scale }) * (if o.player && !s.overlooks(o, id) { 1.25 } else if o.player { 0.05 } else { 1.0 }) / (d + 4.0)
         if v > worth { worth = v; s.mind.target = id }
     }
     if s.mind.target != NOBODY { return }
@@ -322,6 +359,7 @@ priv fn World.strike(mut w: World, i: u64, mut s: Soul, b: Breed, ux: f32, uy: f
             if edge < reach * 0.7 && w.dice.roll() < 0.2 { s.begin(SWING) }
             else if edge > 4.0 && edge < 24.0 && s.cool_dash <= 0.0 && facing { s.begin(CHARGE); s.cool_dash = w.dice.between(3.5, 7.0) }
         }
+        HUSK => if edge < reach * 0.8 && facing { s.begin(SWING) }
         BLOAT => {
             if edge < reach * 0.6 { s.begin(SWING) }
             else if edge < 26.0 && s.cool_wave <= 0.0 && facing { s.begin(SPIT); s.want.far = d; s.cool_wave = w.dice.between(3.0, 5.5) }
@@ -527,22 +565,28 @@ fn World.appear(mut w: World, i: u64, x: f32, y: f32) {
     if is_giant(old.kind) { w.events.push(Event { kind: E_ARRIVE, a: i.to_u32(), x: px, y: py, z: w.souls[i].body.z, f: scale }) }
 }
 
-/// Where the next one comes from: hounds near other hounds, the rest from anywhere.
+/// Where the next one comes from: packs and nests grow where they are, the rest come from anywhere.
 fn World.whelp(mut w: World, i: u64) {
     let kind = w.souls[i].kind
-    if kind == HOUND && w.dice.roll() < 0.75 {
+    if (kind == HOUND || is_weak(kind)) && w.dice.roll() < 0.75 {
         for _ in 0..6u64 {
             let k = w.dice.below(w.souls.len())
             // The pack lives side by side in the list.
             let j = if i > k % 24 { i - k % 24 } else { i }
-            if j == i || w.souls[j].kind != HOUND || !w.souls[j].up() { continue }
+            if j == i || w.souls[j].kind != kind || !w.souls[j].up() { continue }
             let b = w.souls[j].body
             let x = b.x + w.dice.between(-6.0, 6.0)
             let y = b.y + w.dice.between(-6.0, 6.0)
             if step_height(w.ground.top, x, y) > w.tide + 0.5 { w.appear(i, x, y); return }
         }
     }
-    let (x, y) = w.somewhere(if is_giant(kind) { 12 } else { 3 })
+    let (x, y) = w.somewhere(if is_giant(kind) { 12 } else { 3 }, is_weak(kind))
+    // A behemoth doesn't climb out under somebody who has only just arrived. It tries again shortly.
+    if is_giant(kind) {
+        for s in w.souls {
+            if s.player && s.up() && s.rank < DEVIL && std.f32.abs(s.body.x - x) + std.f32.abs(s.body.y - y) < 110.0 { w.souls[i].back = 1.0; return }
+        }
+    }
     w.appear(i, x, y)
 }
 

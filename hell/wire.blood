@@ -4,7 +4,7 @@
 /// A frame from a player is one message: a byte of kind and a body.
 namespace royale.hell
 
-pub const VERSION: u8 = 3
+pub const VERSION: u8 = 4
 
 pub const M_HELLO: u8 = 1
 pub const M_SNAP: u8 = 2
@@ -20,6 +20,12 @@ pub const M_RIDES: u8 = 10
 
 pub const P_JOIN: u8 = 1
 pub const P_WANT: u8 = 2
+/// Watches without a body. Whoever does may still join later.
+pub const P_WATCH: u8 = 3
+/// Asks for another life.
+pub const P_RISE: u8 = 4
+/// Looks through other eyes: a second byte says the next pair (1) or the one before (0).
+pub const P_LOOK: u8 = 5
 
 /// Bytes a frame should stay under for a player with a good line, and the least worth sending.
 pub const BUDGET: u64 = 3600
@@ -51,7 +57,10 @@ const D_UP: u8 = 128
 
 /// What one connection has been told, and what it is still owed.
 pub struct Viewer {
+    /// Its own soul, or nobody's if it only watches.
     pub id: u32
+    /// The soul it sees the arena through.
+    pub eye: u32
     /// Bytes a frame should stay under. 0 for no limit.
     pub budget: u64
     age: u32
@@ -68,7 +77,7 @@ pub struct Viewer {
 }
 
 pub fn Viewer.new(id: u32) -> Viewer {
-    Viewer { id, budget: BUDGET, age: 0, cursor: 0, synced: [], told: [], spin: 0, tells: id.to_u64(), names_rev: 0, hall_rev: 0, rides_rev: 0, zoom: 1.0 }
+    Viewer { id, eye: id, budget: BUDGET, age: 0, cursor: 0, synced: [], told: [], spin: 0, tells: id.to_u64() & 65535, names_rev: 0, hall_rev: 0, rides_rev: 0, zoom: 1.0 }
 }
 
 priv fn open(mut out: std.bytes.Bytes, kind: u8) -> u64 {
@@ -96,6 +105,7 @@ priv fn part(x: f32, most: f32) -> u8 { std.f32.clamp(x / most * 255.0, 0.0, 255
 /// Appends one frame for a viewer. The world is only read, so viewers can be told in parallel.
 pub fn World.tell(w: World, mut v: Viewer, mut out: std.bytes.Bytes) {
     let start = out.len()
+    w.open_eyes(mut v)
     v.tells += 1
     if v.age != w.age {
         v.age = w.age
@@ -134,6 +144,71 @@ pub fn World.tell(w: World, mut v: Viewer, mut out: std.bytes.Bytes) {
     w.tell_ground(mut v, mut out, start)
 }
 
+/// Its own eyes while it has any. Then the pair it chose, and once those close, whoever closed them.
+fn World.open_eyes(w: World, mut v: Viewer) {
+    if v.id != NOBODY && w.souls[v.id.to_u64()].life != Life.Gone { v.eye = v.id; return }
+    if v.eye != NOBODY && v.eye != v.id && w.souls[v.eye.to_u64()].life != Life.Gone { return }
+    let next = if v.eye == NOBODY { NOBODY } else { w.souls[v.eye.to_u64()].killer }
+    if next == NOBODY || !w.souls[next.to_u64()].up() { next = w.board[0] }
+    if next == NOBODY || !w.souls[next.to_u64()].up() {
+        next = v.id
+        for i in 0..w.souls.len() { if w.souls[i].up() { next = i.to_u32(); break } }
+    }
+    v.eye = next
+}
+
+/// Whoever is worth watching: players first, then the strongest demons, then the behemoths.
+fn World.sights(w: World) -> Vec<u32> {
+    let all: Vec<u32> = []
+    for i in 0..w.souls.len() { if w.souls[i].player && w.souls[i].up() { all.push(i.to_u32()) } }
+    for id in w.board { if id != NOBODY && w.souls[id.to_u64()].up() && !w.souls[id.to_u64()].player { all.push(id) } }
+    for id in w.giants { if w.souls[id.to_u64()].up() { all.push(id) } }
+    all
+}
+
+/// Asks for another life. The living have one.
+pub fn World.call(mut w: World, id: u32) {
+    let life = w.souls[id.to_u64()].life
+    if life == Life.Gone || life == Life.Dying { w.souls[id.to_u64()].wake = true }
+}
+
+/// Everything a viewer may say once it is let in.
+pub fn World.listen(mut w: World, mut v: Viewer, packet: [u8]) {
+    if packet.len() == 0 { return }
+    match packet[0] {
+        P_WANT => if v.id != NOBODY { w.hear(v.id, packet) }
+        P_RISE => {
+            if v.id == NOBODY { return }
+            w.call(v.id)
+        }
+        P_LOOK => {
+            // The living see only with their own.
+            if packet.len() != 2 || (v.id != NOBODY && w.souls[v.id.to_u64()].life != Life.Gone) { return }
+            let all = w.sights()
+            let n = all.len()
+            if n == 0 { return }
+            let at: Option<u64> = .None
+            for k in 0..n { if all[k] == v.eye { at = .Some(k) } }
+            v.eye = if at is .Some(k) { all[(k + (if packet[1] == 0 { n - 1 } else { 1 })) % n] } else { all[0] }
+        }
+        P_JOIN => {
+            if v.id != NOBODY { return }
+            let .Some(name) = hello_of(packet) else { return }
+            let .Some(id) = w.join(name) else { return }
+            v.id = id
+            v.eye = id
+            // Says hello again, and everything after it.
+            v.age = 0
+        }
+        _ => ()
+    }
+}
+
+/// Where a viewer looks from.
+priv fn World.seat(w: World, v: Viewer) -> Body {
+    if v.eye == NOBODY { Body { x: WORLD / 2.0, y: WORLD / 2.0, z: 20.0 } } else { w.souls[v.eye.to_u64()].body }
+}
+
 priv fn World.tell_names(w: World, mut out: std.bytes.Bytes) {
     let at = open(mut out, M_NAMES)
     for i in 0..w.names.len() {
@@ -146,13 +221,13 @@ priv fn World.tell_names(w: World, mut out: std.bytes.Bytes) {
 }
 
 priv fn World.tell_souls(w: World, mut v: Viewer, mut out: std.bytes.Bytes) {
-    let me = w.souls[v.id.to_u64()]
+    let me = if v.id == NOBODY { Soul {} } else { w.souls[v.id.to_u64()] }
     let at = open(mut out, M_SNAP)
     out.push_u32_le(w.tick)
     out.push_u16_le(me.seq)
     for x in [w.time, w.tide, w.rite, w.glory] { push_f32(mut out, x) }
     out.push_u32_le(w.priest)
-    let b = me.body
+    let b = if v.id == NOBODY { w.seat(v) } else { me.body }
     for x in [b.x, b.y, b.z, b.vx, b.vy, b.vz, b.yaw, me.hp, me.max_hp(), me.power, me.scale, me.act_t, me.cool_wave, me.cool_slam, me.cool_dash, me.frenzy, me.guard, me.back, me.best, w.time - me.born] {
         push_f32(mut out, x)
     }
@@ -161,26 +236,28 @@ priv fn World.tell_souls(w: World, mut v: Viewer, mut out: std.bytes.Bytes) {
     out.push_byte(me.rank)
     out.push_byte(me.act)
     out.push_byte(me.relic)
-    out.push_byte(if w.humble(v.id.to_u64()) { 1 } else { 0 })
+    out.push_byte(if v.id != NOBODY && w.humble(v.id.to_u64()) { 1 } else { 0 })
     out.push_u32_le(me.kills)
     out.push_u32_le(me.killer)
     push_id(mut out, me.mount)
     out.push_byte(std.num.min(me.streak, 255).to_u8())
+    push_id(mut out, v.eye)
+    push_f32(mut out, if v.eye == NOBODY { 0.0 } else { w.souls[v.eye.to_u64()].power })
+    let b = w.seat(v)
 
     // Near demons every time, far ones now and then. Those worth fearing are never forgotten.
     let from = out.len()
     let next: u64 = 0
     let z2 = v.zoom * v.zoom
     for i in 0..w.souls.len() {
-        let s = w.souls[i]
-        if s.life == Life.Gone || i == v.id.to_u64() { continue }
-        let dx = s.body.x - b.x
-        let dy = s.body.y - b.y
+        let now = w.lines[i]
+        if !now.known || i.to_u32() == v.id { continue }
+        let dx = now.x.to_f32() / 128.0 - b.x
+        let dy = now.y.to_f32() / 128.0 - b.y
         let d2 = dx * dx + dy * dy
         let every: u64 = if d2 < 900.0 * z2 { 1 } else if d2 < 3600.0 * z2 { 2 } else if d2 < 12000.0 * z2 { 4 } else if d2 < 36000.0 * z2 { 8 } else if d2 < 78000.0 * z2 { 16 } else { 0 }
-        if s.rank >= RANK_BEACON && (every == 0 || every > 4) { every = 4 }
+        if now.look & 7 >= RANK_BEACON && (every == 0 || every > 4) { every = 4 }
         if every == 0 || (v.tells + i) % every != 0 { continue }
-        let now = s.told()
         write_told(i, mut next, v.told[i], now, mut out)
         v.told[i] = now
     }
@@ -195,7 +272,7 @@ priv fn World.tell_souls(w: World, mut v: Viewer, mut out: std.bytes.Bytes) {
 /// A demon as the wire can say it.
 pub fn Soul.told(s: Soul) -> Told {
     Told {
-        known: true
+        known: s.life != Life.Gone
         x: std.f32.clamp(s.body.x * 128.0, 0.0, 65535.0).to_u16()
         y: std.f32.clamp(s.body.y * 128.0, 0.0, 65535.0).to_u16()
         z: std.f32.clamp(s.body.z * 256.0, 0.0, 65535.0).to_u16()
@@ -285,14 +362,14 @@ pub fn is_light(kind: u8) -> bool { kind == E_HIT || kind == E_CLANG || kind == 
 pub fn event_bytes(kind: u8) -> u64 { if is_light(kind) { 15 } else { 19 } }
 
 priv fn World.tell_events(w: World, v: Viewer, mut out: std.bytes.Bytes) {
-    let b = w.souls[v.id.to_u64()].body
+    let b = w.seat(v)
     let at = open(mut out, M_EVENTS)
     let small: u64 = 0
     for e in w.events {
         let dx = e.x - b.x
         let dy = e.y - b.y
         let d2 = dx * dx + dy * dy
-        let mine = e.a == v.id || e.b == v.id
+        let mine = v.id != NOBODY && (e.a == v.id || e.b == v.id)
         let sight: f32 = match e.kind {
             E_HIT | E_CLANG => 45.0
             E_DRINK | E_ROT | E_PICK | E_SPLAT | E_BROKEN => 80.0
@@ -350,12 +427,13 @@ priv fn World.tell_board(w: World, v: Viewer, mut out: std.bytes.Bytes) {
         push_at(mut out, s.body.x, s.body.y, s.body.z)
         out.push_byte(s.rank)
     }
-    let b = w.souls[v.id.to_u64()].body
+    let b = w.seat(v)
     for t in w.things {
         // Nobody is told about a maw but the one who laid it, until they are close enough to see teeth.
         let near = std.f32.abs(t.x - b.x) + std.f32.abs(t.y - b.y) < 14.0
-        if t.laid && t.owner != v.id && !near { continue }
-        out.push_byte(t.kind | (if t.laid { 8 } else { 0 }) | (if t.owner == v.id { 16 } else { 0 }))
+        let mine = v.id != NOBODY && t.owner == v.id
+        if t.laid && !mine && !near { continue }
+        out.push_byte(t.kind | (if t.laid { 8 } else { 0 }) | (if mine { 16 } else { 0 }))
         push_at(mut out, t.x, t.y, step_height(w.ground.top, t.x, t.y))
     }
     close(mut out, at)
@@ -363,7 +441,7 @@ priv fn World.tell_board(w: World, v: Viewer, mut out: std.bytes.Bytes) {
 
 /// Exact changes near the viewer, and whole tiles for the rest as the budget allows.
 priv fn World.tell_ground(w: World, mut v: Viewer, mut out: std.bytes.Bytes, start: u64) {
-    let b = w.souls[v.id.to_u64()].body
+    let b = w.seat(v)
     if v.cursor < w.forgotten {
         for t in 0..v.synced.len() { v.synced[t] = false }
         v.cursor = w.forgotten + w.journal.len()

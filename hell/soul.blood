@@ -94,20 +94,20 @@ pub struct Want {
 
 /// How much bigger than a fresh demon. Blood grows a body bit by bit, and every rank by a jolt.
 pub fn scale_of(power: f32, rank: u8) -> f32 {
-    std.f32.min(std.f32.pow(1.0 + power / 6.0, 0.24) * (1.0 + 0.1 * rank.to_f32()), 9.0)
+    std.f32.min(raised(1.0 + power / 6.0, 0.24) * (1.0 + 0.1 * rank.to_f32()), 9.0)
 }
 
-pub fn health_of(scale: f32) -> f32 { 130.0 * std.f32.pow(scale, 1.7) }
-pub fn bite_of(scale: f32) -> f32 { 34.0 * std.f32.pow(scale, 1.1) }
+pub fn health_of(scale: f32) -> f32 { 130.0 * raised(scale, 1.7) }
+pub fn bite_of(scale: f32) -> f32 { 34.0 * raised(scale, 1.1) }
 /// The axe grows faster than the arm.
 pub fn reach_of(scale: f32) -> f32 { 1.35 + 1.0 * scale }
 pub fn girth_of(scale: f32) -> f32 { 0.42 * scale }
 /// The great are hardly faster, so a mob can catch them.
-pub fn speed_of(scale: f32) -> f32 { 7.2 * std.f32.pow(scale, 0.1) }
+pub fn speed_of(scale: f32) -> f32 { 7.2 * raised(scale, 0.1) }
 /// The highest step it can walk up. Cliffs stop everybody.
 pub fn climb_of(scale: f32) -> f32 { std.f32.min(0.85 + 0.45 * scale, 3.4) }
 /// Seconds an axe swing takes. The hit lands 0.4 of the way in.
-pub fn swing_of(scale: f32) -> f32 { 0.46 * std.f32.pow(scale, 0.38) }
+pub fn swing_of(scale: f32) -> f32 { 0.46 * raised(scale, 0.38) }
 
 /// Ranks. A demon that crosses into one moults, and keeps it until it dies.
 pub const BEAST: u8 = 0
@@ -253,6 +253,8 @@ pub struct Soul {
     pub scar: f32 = 0.0
     pub quiet: f32 = 0.0
     pub back: f32 = 0.0
+    /// Whether a dead player has asked to come back.
+    pub wake: bool = false
     pub relic: u8 = NOTHING
     /// Who it sits on, and who sits on it.
     pub mount: u32 = NOBODY
@@ -291,6 +293,14 @@ fn Soul.begin(mut s: Soul, act: u8) {
     s.act = act
     s.act_t = 0.0
     s.struck = false
+}
+
+/// Whether `o`, who is number `id`, is too new to Hell to be noticed. Hitting
+/// somebody gets you noticed, and so does becoming a Devil.
+fn Soul.overlooks(s: Soul, o: Soul, id: u32) -> bool {
+    if !o.player || o.rank >= DEVIL { return false }
+    for g in s.grudges { if g.who == id && g.dealt > 0.0 { return false } }
+    true
 }
 
 fn Soul.remember(mut s: Soul, by: u32, amount: f32) {

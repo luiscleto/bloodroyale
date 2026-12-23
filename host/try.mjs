@@ -49,12 +49,12 @@ function parseServerFrame(buf, expectedSouls) {
       const ver = buf[off];
       const id = view.getUint32(off + 1, true);
       const souls = view.getUint32(off + 17, true);
-      if (ver !== 3) return { ok: false, err: `M_HELLO version=${ver}` };
+      if (ver !== 4) return { ok: false, err: `M_HELLO version=${ver}` };
       if (souls !== expectedSouls) return { ok: false, err: `M_HELLO souls=${souls}` };
       helloId = id;
     } else if (kind === 2) { // M_SNAP
-      if (len < 123) return { ok: false, err: `M_SNAP len=${len}` };
-      let p = off + 123, next = 0;
+      if (len < 129) return { ok: false, err: `M_SNAP len=${len}` };
+      let p = off + 129, next = 0;
       while (p < off + len) {
         let i = next + buf[p++];
         if (buf[p - 1] === 255) { i = view.getUint16(p, true); p += 2; }
@@ -236,7 +236,7 @@ try {
   assert(rArena.headers.get("access-control-allow-origin") === "*", `CORS header missing`);
   const info0 = await rArena.json();
   assert(
-    info0.name === "Try Arena" && info0.souls === SOULS && info0.players === 0 && info0.most === MAX_PLAYERS && info0.version === 3,
+    info0.name === "Try Arena" && info0.souls === SOULS && info0.players === 0 && info0.most <= MAX_PLAYERS && info0.version === 4,
     `bad /arena.json: ${JSON.stringify(info0)}`,
   );
 
@@ -295,10 +295,33 @@ try {
 
   await Promise.race([
     Promise.all(helloPromises),
-    new Promise((_, rej) => setTimeout(() => rej(new Error("timed out waiting for 50 M_HELLO frames")), 10000)),
+    new Promise((_, rej) => setTimeout(() => rej(new Error("timed out waiting for everybody's M_HELLO")), 10000)),
   ]);
 
   const info50 = await (await fetch(`${baseUrl}/arena.json`)).json();
+  // Somebody who only watches gets a picture and no body, looks around, and then joins after all.
+  await new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/arena`, { headers: { "X-Forwarded-For": "10.0.9.9" } });
+    let hellos = 0, frames = 0;
+    ws.binaryType = "arraybuffer";
+    ws.addEventListener("open", () => ws.send(new Uint8Array([3])));
+    ws.addEventListener("close", (ev) => reject(new Error(`watcher closed: ${ev.reason}`)));
+    ws.addEventListener("message", (ev) => {
+      const res = parseServerFrame(new Uint8Array(ev.data), SOULS);
+      if (!res.ok) return reject(new Error(`watcher: ${res.err}`));
+      frames += 1;
+      if (res.helloId !== null) {
+        hellos += 1;
+        if (hellos === 1 && res.helloId !== 0xffffffff) return reject(new Error("a watcher was given a body"));
+        if (hellos === 2) { if (res.helloId >= SOULS) return reject(new Error("a watcher could not join")); resolve(); ws.close(); }
+      }
+      if (frames === 5) ws.send(new Uint8Array([5, 1]));
+      if (frames === 10) ws.send(encodeJoin("Watcher"));
+    });
+    setTimeout(() => reject(new Error("the watcher heard too little")), 5000);
+  });
+  console.log("A watcher sees the arena, takes no body, and can join later: ok");
+
   assert(info50.players === JOIN_PLAYERS, `expected ${JOIN_PLAYERS} players in /arena.json, got ${info50.players}`);
 
   // 3. Walk about for 10 seconds at 30 Hz

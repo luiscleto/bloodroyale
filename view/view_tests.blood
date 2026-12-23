@@ -198,7 +198,9 @@ test "both ends of the wire remember the same demons, to the last bit" {
             if t % 97 == 5 { p.world.souls[7 + t % 11].power = 1500.0 }
             p.tick()
             if !p.world.due() { continue }
-            let me = p.world.souls[p.eye.id.to_u64()].body
+            // Sometimes alive, sometimes watching.
+            if t % 200 == 150 { p.world.call(p.eye.id) }
+            let me = p.world.souls[p.eye.eye.to_u64()].body
             let near = 28.0 * p.eye.zoom
             for i in 0..900u64 {
                 assert p.view.told[i] == p.eye.told[i]
@@ -287,4 +289,21 @@ test "running over the dead doesn't rattle the camera" {
         let (up, along, stray) = shaken(seed)
         assert (up < 8.0 && along < 12.0 && stray < 12.0) || "$up $along $stray" == ""
     }
+}
+
+test "the page looks through the eyes the arena gives it" {
+    let p = meet(700, 0)
+    for _ in 0..90u64 { p.tick() }
+    let i = p.eye.id.to_u64()
+    assert !p.view.watching()
+    p.world.souls[i].guard = 0.0
+    p.world.kill(i, royale.hell.NOBODY)
+    for _ in 0..90u64 { p.tick() }
+    while !p.world.due() { p.tick() }
+    assert p.view.watching() && p.view.eye == p.eye.eye
+    let (at, _) = p.view.here()
+    assert royale.hell.far(at, p.world.souls[p.eye.eye.to_u64()].body) < 12.0
+    p.world.call(p.eye.id)
+    for _ in 0..60u64 { p.tick() }
+    assert !p.view.watching() && p.view.me.life == 2 && p.view.name(p.eye.id) == "you"
 }

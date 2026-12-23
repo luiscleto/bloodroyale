@@ -16,6 +16,8 @@ pub fn beast(kind: u8, cell: f32) -> Vec<f32> {
         royale.hell.QUEEN => widow(mut c, true)
         royale.hell.COLOSSUS => colossus(mut c)
         royale.hell.WYRM => wyrm(mut c)
+        royale.hell.HUSK => husk(mut c)
+        royale.hell.GRUB => grub(mut c)
         _ => ()
     }
     let out: Vec<f32> = []
@@ -34,6 +36,53 @@ priv fn Clay.limb(mut c: Clay, stuff: u32, x: f32, y: f32, z: f32, dx: f32, dy: 
         let t = k.to_f32() / (n - 1).to_f32()
         let r = from + (to - from) * t
         c.lump(stuff, true, x + dx * t, y + dy * t, z + dz * t, r, r, r)
+    }
+}
+
+/// What is left when a body forgets to fall over.
+priv fn husk(mut c: Clay) {
+    c.at(TORSO, 0)
+    c.lump(SKIN, true, -0.02, 0.0, 0.84, 0.15, 0.19, 0.12)
+    c.limb(HORN, -0.06, 0.0, 0.88, 0.12, 0.0, 0.52, 0.075, 0.06)
+    c.lump(SKIN, true, 0.08, 0.0, 1.38, 0.17, 0.30, 0.12)
+    for k in 0..4u64 { let z = 1.02 + 0.09 * k.to_f32(); for side in [1.0f32, -1.0] { c.lump(HORN, false, 0.13, 0.13 * side, z, 0.12, 0.09, 0.022) } }
+    c.lump(EMBER, false, 0.08, 0.05, 1.18, 0.05, 0.05, 0.07)
+    c.lump(HIDE, false, 0.02, 0.0, 0.70, 0.13, 0.19, 0.13)
+    c.at(HEAD, 0)
+    c.lump(HORN, true, 0.30, 0.02, 1.52, 0.15, 0.13, 0.15)
+    c.lump(SKIN, true, 0.38, 0.02, 1.42, 0.10, 0.09, 0.07)
+    for side in [1.0f32, -1.0] { c.lump(HIDE, false, 0.42, 0.02 + 0.06 * side, 1.55, 0.04, 0.035, 0.035) }
+    c.spike(HORN, 0.24, -0.11, 1.62, -0.03, -0.09, 0.10, 0.03, 0.0, 0.03, 0.045)
+    for side in [1.0f32, -1.0] {
+        let left = side > 0.0
+        c.at(if left { 3 } else { 4 }, 0)
+        c.limb(SKIN, 0.08, 0.32 * side, 1.38, 0.04, 0.05 * side, -0.32, 0.085, 0.055)
+        // One arm is only bone, and one ends early.
+        c.limb(if left { HORN } else { SKIN }, 0.12, 0.37 * side, 1.06, 0.10, 0.0, if left { -0.34 } else { -0.16 }, 0.05, 0.04)
+        if left { for k in 0..3u64 { c.lump(HORN, false, 0.26, 0.33 + 0.045 * k.to_f32(), 0.66, 0.02, 0.014, 0.07) } }
+        c.at(if left { 5 } else { 6 }, 0)
+        c.limb(SKIN, 0.0, 0.13 * side, 0.74, 0.03, 0.02 * side, -0.34, 0.10, 0.06)
+        c.limb(HORN, 0.03, 0.15 * side, 0.40, -0.05, 0.0, -0.32, 0.05, 0.05)
+        c.lump(HORN, false, 0.05, 0.15 * side, 0.05, 0.11, 0.06, 0.045)
+    }
+}
+
+/// Eats the dead, and is mostly them by now.
+priv fn grub(mut c: Clay) {
+    c.at(TORSO, 0)
+    for k in 0..6u64 {
+        let t = k.to_f32()
+        let r = 0.36 - 0.022 * (t - 2.0) * (t - 2.0)
+        c.lump(SKIN, true, 0.42 - 0.24 * t, 0.0, r, 0.19, r * 1.05, r)
+        // Blood shows through where the skin is thin.
+        c.lump(EMBER, false, 0.30 - 0.24 * t, 0.0, r, 0.035, r * 0.93, r * 0.90)
+        for side in [1.0f32, -1.0] { c.lump(HORN, true, 0.42 - 0.24 * t, r * 0.8 * side, 0.05, 0.05, 0.08, 0.05) }
+    }
+    c.at(HEAD, 0)
+    c.lump(HORN, true, 0.64, 0.0, 0.30, 0.13, 0.17, 0.16)
+    for side in [1.0f32, -1.0] {
+        c.spike(HORN, 0.70, 0.11 * side, 0.24, 0.16, 0.02 * side, -0.05, 0.02, -0.08 * side, -0.03, 0.045)
+        c.lump(HIDE, false, 0.74, 0.08 * side, 0.37, 0.03, 0.03, 0.03)
     }
 }
 

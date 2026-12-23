@@ -111,7 +111,7 @@ pub fn parse_config() -> Config needs { std.sys.Env } {
         }
         i += step
     }
-    if cfg.max_players > cfg.souls { cfg.max_players = cfg.souls }
+    cfg.max_players = std.num.min(cfg.max_players, royale.hell.seats(cfg.souls))
     cfg
 }
 
@@ -471,7 +471,10 @@ priv fn handle_ws(
                 }
 
                 if conns[slot].phase is Phase.Hello {
-                    let .Some(name) = royale.hell.hello_of(msg.view_of()) else { return false }
+                    // Watching costs as much of the line as playing does, so both take a seat.
+                    let watches = msg.len() == 1 && msg.view_of()[0] == royale.hell.P_WATCH
+                    let name = royale.hell.hello_of(msg.view_of())
+                    if !watches && name is .None { return false }
                     if !limits.try_join_addr(conns[slot].addr, now) {
                         ws_encode_close(mut conns[slot].tx, WS_CLOSE_TRY_AGAIN, "Wait three seconds.")
                         conns[slot].closing = true
@@ -487,7 +490,8 @@ priv fn handle_ws(
                         conns[slot].closing = true
                         break
                     }
-                    let .Some(id) = world.join(name) else {
+                    let id: Option<u32> = if name is .Some(n) { world.join(n) } else { .Some(royale.hell.NOBODY) }
+                    let .Some(id) = id else {
                         limits.release_seat(conns[slot].addr)
                         ws_encode_close(mut conns[slot].tx, WS_CLOSE_TRY_AGAIN, "The arena is full.")
                         conns[slot].closing = true
@@ -497,8 +501,10 @@ priv fn handle_ws(
                     conns[slot].phase = Phase.Joined
                     joined += 1u64
                 } else if conns[slot].phase is Phase.Joined {
-                    if conns[slot].viewer is .Some(v) {
-                        world.hear(v.id, msg.view_of())
+                    let held = std.mem.replace(mut conns[slot].viewer, .None)
+                    if move held is .Some(v) {
+                        world.listen(mut v, msg.view_of())
+                        conns[slot].viewer = .Some(move v)
                     }
                 }
             }

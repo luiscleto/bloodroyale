@@ -1,0 +1,88 @@
+namespace royale.years
+
+/// `years SOULS MINUTES novice`: sixteen beginners who see a little, think slowly and only know the axe.
+/// Says how long their lives are and how far they get.
+fn novice(souls: u64, minutes: u64, careful: bool) needs { std.sys.Stdio } {
+    let w = royale.hell.World.new(7, souls)
+    for _ in 0..3600u64 { w.step(); w.events.clear() }
+    let dice = royale.hell.Dice.new(99)
+    let ids: Vec<u32> = []
+    for k in 0..16u64 { if w.join("n$k") is .Some(id) { ids.push(id) } }
+    let n = ids.len()
+    let wants: Vec<royale.hell.Want> = Vec.filled(n, royale.hell.Want {})
+    let was: Vec<bool> = Vec.filled(n, false)
+    let lives: Vec<f32> = []
+    let bests: Vec<f32> = []
+    let kills: u64 = 0
+    // Who ended them, by kind of killer, and how many got to each rank.
+    let by: [u64; 16] = [0; 16]
+    let near: Vec<u32> = []
+    let births: u64 = 0
+    let bad: u64 = 0
+    let prey: u64 = 0
+    for t in 0..minutes * 1800 {
+        for k in 0..n {
+            let i = ids[k].to_u64()
+            let s = w.souls[i]
+            if was[k] && !s.up() {
+                lives.push(w.time - s.born)
+                bests.push(s.best)
+                kills += s.kills.to_u64()
+                by[if s.killer.to_u64() < souls { w.souls[s.killer.to_u64()].kind.to_u64() } else { 15 }] += 1
+            }
+            if s.up() && !was[k] {
+                births += 1
+                let danger = false
+                w.near(s.body.x, s.body.y, 25.0, mut near)
+                for id in near { let o = w.souls[id.to_u64()]; if id == ids[k] || royale.hell.far(o.body, s.body) > 25.0 { continue }; if royale.hell.is_weak(o.kind) { prey += 1 } else if o.rank >= royale.hell.DEVIL { danger = true } }
+                if danger { bad += 1 }
+            }
+            was[k] = s.up()
+            if !s.up() { w.call(ids[k]); continue }
+            // A quarter of a second to notice anything.
+            if (t + k * 3) % 8 != 0 { continue }
+            let me = s.body
+            w.near(me.x, me.y, 26.0, mut near)
+            let prey = royale.hell.NOBODY
+            let worth: f32 = 0.0
+            let fx: f32 = 0.0
+            let fy: f32 = 0.0
+            for id in near {
+                let o = w.souls[id.to_u64()]
+                let d = royale.hell.far(o.body, me)
+                if id == ids[k] || d > 26.0 || !o.up() { continue }
+                if o.scale > s.scale * 1.45 { if d < 5.0 + 3.0 * o.scale { fx += (me.x - o.body.x) / (d * d + 0.1); fy += (me.y - o.body.y) / (d * d + 0.1) }; continue }
+                let v = (1.7 - o.hp / o.max_hp()) / (d + 2.0) / o.scale * (if careful && royale.hell.is_weak(o.kind) { 4.0 } else { 1.0 })
+                if v > worth { worth = v; prey = id }
+            }
+            let q = wants[k]
+            q.buttons = 0
+            let go = q.yaw
+            if s.hp < s.max_hp() * 0.35 && prey != royale.hell.NOBODY { let o = w.souls[prey.to_u64()].body; let d = royale.hell.far(o, me); fx += (me.x - o.x) / (d * d + 0.1) * 0.6; fy += (me.y - o.y) / (d * d + 0.1) * 0.6 }
+            if fx * fx + fy * fy > 0.004 { go = std.f32.atan2(fy, fx); if dice.roll() < 0.2 { q.buttons = royale.hell.B_DASH } }
+            else if prey != royale.hell.NOBODY {
+                let o = w.souls[prey.to_u64()]
+                go = std.f32.atan2(o.body.y - me.y, o.body.x - me.x) + dice.between(-0.2, 0.2)
+                if royale.hell.far(o.body, me) < royale.hell.reach_of(s.scale) + 0.6 { q.buttons = royale.hell.B_SWING }
+            }
+            else if dice.roll() < 0.08 || std.f32.abs(me.vx) + std.f32.abs(me.vy) < 0.5 { go = dice.between(-3.1, 3.1); q.buttons = royale.hell.B_JUMP }
+            let (sin, cos) = std.f32.sin_cos(go)
+            q.yaw = go
+            q.mx = cos
+            q.my = sin
+            wants[k] = q
+            let b = std.bytes.Bytes.new()
+            royale.hell.write_want(q, 1, mut b)
+            w.hear(ids[k], b.view_of())
+        }
+        w.step()
+        w.events.clear()
+    }
+    lives.sort_by_key { x => (x * 1000.0).to_u64() }
+    bests.sort_by_key { x => (x * 1000.0).to_u64() }
+    let m = lives.len()
+    if m == 0 { return }
+    let reached: [u64; 6] = [0; 6]
+    for b in bests { for r in 0..6u64 { if b >= royale.hell.RANK_AT[r] { reached[r] += 1 } } }
+    std.sys.Stdio.eprintln("${if careful { "careful" } else { "reckless" }}, $souls souls, $minutes min: $m lives, life median ${lives[m / 2].to_u64()}s, a quarter under ${lives[m / 4].to_u64()}s, a quarter over ${lives[m * 3 / 4].to_u64()}s; best blood median ${(bests[m / 2] * 10.0).to_u64()}/10, top tenth ${bests[m * 9 / 10].to_u64()}; Monster ${reached[1] * 100 / m}%, Devil ${reached[2] * 100 / m}%, Tyrant ${reached[3] * 100 / m}%; kills a life ${kills * 10 / m}/10; killers by kind ${by[0]} ${by[1]} ${by[2]} ${by[3]} ${by[4]} ${by[5]}/${by[6]}/${by[7]} ${by[8]} ${by[9]}, sea ${by[15]}; born beside a Devil or worse ${bad * 100 / births}%, prey within 25 m ${prey / births}")
+}
