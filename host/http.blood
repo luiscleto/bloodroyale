@@ -259,6 +259,10 @@ pub fn arena_json(name: str, souls: u64, players: u64, most: u64, locked: bool, 
     "{\"name\":$qname,\"souls\":$souls,\"players\":$players,\"most\":$most,\"locked\":$locked,\"rooms\":$rooms,\"version\":${royale.hell.VERSION}}"
 }
 
+/// What a browser may do with the page: run its own files and nothing else, and talk to any arena. The same words are in
+/// docs/index.html, for hosts that send no headers. That others can't put the page in a frame only works from here.
+pub const PAGE_RULES: str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https: wss: http: ws:; base-uri 'none'; form-action 'none'"
+
 pub fn push_http_response(
     mut out: std.bytes.Bytes,
     status: str,
@@ -270,7 +274,7 @@ pub fn push_http_response(
     out.push_str("HTTP/1.1 $status\r\n")
     if ctype.len() > 0u64 { out.push_str("Content-Type: $ctype\r\n") }
     out.push_str("Content-Length: ${body.len()}\r\n")
-    out.push_str("Cache-Control: no-cache\r\n")
+    out.push_str("Cache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\n")
     if extra_headers.len() > 0u64 { out.push_str(extra_headers) }
     out.push_str("Connection: close\r\n\r\n")
     if !head_only && body.len() > 0u64 { out.push_bytes(body) }

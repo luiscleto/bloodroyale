@@ -77,3 +77,28 @@ solo.lend(new Uint8Array([8, 1, 0]), (at, n) => solo.x.solo_hear(pit, at, n))
 must('only the host throws people out', nobody === 0 && solo.x.solo_thrown(pit) === g1 + 1 && solo.x.solo_thrown(pit) === 0)
 solo.x.solo_gone(pit, g1)
 must('which makes room for the next', to(g3, [1, 68]) === 0)
+
+// What the page does with words and frames from others.
+const { called, isFrame, plain, some } = await import('../docs/guard.js')
+must('words from elsewhere are one plain line', plain('\u202eabc\u200b\n\tdef\u0000') === 'abcdef' && plain('x'.repeat(1e6)).length === 200 && plain(null) === '' && plain('Straße 💀 é') === 'Straße 💀 é')
+must('only a frame is a frame', isFrame(new ArrayBuffer(9)) && !isFrame('1000000000') && !isFrame(new ArrayBuffer(5e6)) && !isFrame(undefined))
+must('nobody is called the owner who is not', called('Bob, owner', 0) === '"Bob, owner"' && called('Bob (you)', 4) === '"Bob (you)", watching' && called('Bob', 3) === 'Bob (you), owner')
+must('a list from elsewhere is short, and a list', some({ length: 9 }, 5).length === 0 && some(Array(1e5).fill({}), 300).length === 300 && some([null, 1, 'a'], 9).length === 1)
+const rules = readFileSync(new URL('../host/http.blood', import.meta.url), 'utf8').match(/PAGE_RULES: str = "(.*)"/)[1]
+must('the page and the server keep the same rules', readFileSync(new URL('../docs/index.html', import.meta.url), 'utf8').includes(`http-equiv="Content-Security-Policy" content="${rules}"`))
+
+// Whoever stands in a room's door and never says who they are has to go. The arena's own worker, without a browser.
+const heard = []
+Object.assign(globalThis, { onmessage: null, postMessage: m => heard.push(m), fetch: async f => new Response(readFileSync(new URL(`../docs/${f}`, import.meta.url)), { headers: { 'Content-Type': 'application/wasm' } }) })
+const clock = performance.now.bind(performance); let ahead = 0
+performance.now = () => clock() + ahead
+await import('../docs/solo.js')
+await onmessage({ data: { open: true, seed: '7', souls: 100, hall: '', room: { name: 'pit', password: 'key', most: 8 } } })
+for (const n of [0, 1, 2]) onmessage({ data: { enter: n } })
+onmessage({ data: { from: 1, say: new Uint8Array(key) } }); onmessage({ data: { from: 1, say: new Uint8Array([1, 66]) } })
+onmessage({ data: { from: 2, say: new Uint8Array(key) } })
+const left = () => heard.filter(m => m.bye !== undefined).map(m => m.bye).sort().join()
+await new Promise(r => setTimeout(r, 300)); const early = left()
+ahead = 11000; await new Promise(r => setTimeout(r, 300))
+must('nobody stands in the door of a room for ever', early === '' && left() === '0,2')
+process.exit()

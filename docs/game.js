@@ -5,6 +5,7 @@ import { painter } from './paint.js'
 import { hands } from './hands.js'
 import { ears } from './ears.js'
 import { host, visit, LOCKED, REBORN } from './rooms.js'
+import { called, isFrame, plain, some } from './guard.js'
 
 const $ = s => document.querySelector(s), ask = new URLSearchParams(location.search)
 const phone = matchMedia('(pointer: coarse)').matches
@@ -71,6 +72,7 @@ function far(where, first, retry, again) {
   asked = performance.now()
   s.onopen = () => { open = true; for (const m of first) s.send(m) }
   s.onmessage = e => {
+    if (!isFrame(e.data)) { closed = true; s.close(); fail('That arena makes no sense.'); return home() }
     // The first word is a hello, and says which words the arena speaks.
     const b = new Uint8Array(e.data)
     if (b[0] === 1 && b[4] !== SPEAKS) { closed = true; s.close(); fail(`That arena runs another version of the game. Try its own page: ${where}`); return home() }
@@ -101,7 +103,7 @@ const tidy = s => b.lend(new TextEncoder().encode(s), (at, n) => { const r = b.r
 
 function take(a) { arena?.close(); look(); arena = a(); document.body.dataset.company = arena.kind === 'solo' ? 0 : 1; $('#leave').textContent = arena.kind === 'host' ? 'close the room' : 'leave'; $('#invite').hidden = true; $('#said').replaceChildren(); crew = '' }
 function home() { take(solo); if (/arena=|room=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search); go('menu'); list() }
-function fail(m) { const f = $('#fail'); f.textContent = m; f.hidden = false; clearTimeout(fail.t); fail.t = setTimeout(() => { f.hidden = true }, 6000) }
+function fail(m) { const f = $('#fail'); f.textContent = plain(m); f.hidden = false; clearTimeout(fail.t); fail.t = setTimeout(() => { f.hidden = true }, 6000) }
 
 function go(to) {
   if (to !== 'play') talk(false)
@@ -181,7 +183,7 @@ async function enter(code, meeting, watch, password, tries = 0) {
       location.hash = `room=${code}${meeting === meets() ? '' : `&home=${meeting}`}`
       dive()
     },
-    frame(data) { hear(data); const got = seen(data); if (got) g.say(got) },
+    frame(data) { if (!isFrame(data)) { g.close(); home(); return fail('That room makes no sense.') } hear(data); const got = seen(data); if (got) g.say(got) },
     async lost(why, n) {
       status('')
       if (arena.say === g.say) home()
@@ -193,7 +195,7 @@ async function enter(code, meeting, watch, password, tries = 0) {
 
 function password_(why) {
   const d = $('#lock'), i = $('#key')
-  put($('#why'), why); i.value = ''; d.returnValue = ''; d.showModal(); i.focus()
+  put($('#why'), plain(why)); i.value = ''; d.returnValue = ''; d.showModal(); i.focus()
   return new Promise(r => { d.onclose = () => r(d.returnValue === 'ok' ? i.value : '') })
 }
 
@@ -225,12 +227,12 @@ async function list() {
   $('#host').hidden = !at
   if (!at || document.hidden || state !== 'menu') return
   const [mine, all] = await Promise.all([ask1(`${site(at)}/arena.json`), ask1(`${site(at)}/rooms.json`)])
-  const far = await Promise.all((all?.arenas ?? []).slice(0, 30).filter(a => a !== at).map(async a => [a, await ask1(`${site(a)}/arena.json`)]))
+  const far = await Promise.all(some(all?.arenas, 30).filter(a => typeof a === 'string' && a !== at).map(async a => [a, await ask1(`${site(a)}/arena.json`)]))
   if (at !== meets()) return
-  const rows = [[at, mine], ...far].filter(([, a]) => a && a.most).map(([where, a]) => ({ ...a, where, kind: 'server' })).concat((all?.rooms ?? []).map(r => ({ ...r, where: r.code, kind: 'room' })))
+  const rows = [[at, mine], ...far].filter(([, a]) => a && a.most).map(([where, a]) => ({ ...a, where, kind: 'server' })).concat(some(all?.rooms, 300).map(r => ({ ...r, where: r.code, kind: 'room' })))
   fill($('#rooms'), rows, r => {
     const li = document.createElement('li'), go = document.createElement('button'), look = document.createElement('button'), what = document.createElement('span'), name = document.createElement('b')
-    name.textContent = tidy(String(r.name)); what.textContent = `${+r.players} of ${+r.most}${r.locked ? ', password' : ''}${r.kind === 'room' ? ", in somebody's browser" : ''}`
+    name.textContent = tidy(plain(r.name)); what.textContent = `${+r.players} of ${+r.most}${r.locked ? ', password' : ''}${r.kind === 'room' ? ", in somebody's browser" : ''}`
     go.textContent = 'join'; look.textContent = 'watch'
     const no = r.version !== SPEAKS || r.players >= r.most
     if (r.version !== SPEAKS) what.textContent += ', another version'
@@ -302,7 +304,7 @@ function company() {
   put($('#crewname'), `${head[3]}: ${head[2]} here`)
   fill($('#crew'), all, ([n, bits, name]) => {
     const li = document.createElement('li'), who = document.createElement('span')
-    who.textContent = `${name}${bits & 2 ? ' (you)' : ''}${bits & 1 ? ', owner' : ''}${bits & 4 ? ', watching' : ''}`
+    who.textContent = called(name, bits)
     li.append(who)
     if (head[0] === '1' && !(bits & 3)) { const out = document.createElement('button'); out.textContent = 'throw out'; out.onclick = () => { if (out.textContent === 'sure?') arena.say(cast(+n)); else { out.textContent = 'sure?'; setTimeout(() => { out.textContent = 'throw out' }, 3000) } }; li.append(out) }
     return li

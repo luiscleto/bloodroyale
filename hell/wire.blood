@@ -675,7 +675,8 @@ priv fn push_heap(what: u8, h: u8, mut out: std.bytes.Bytes) {
 
 /// Puts `h` of `what` on the rock, if that is news.
 priv fn Ground.heap(mut g: Ground, i: u64, what: u8, h: u8) {
-    let top = ((g.base[i].to_u64() + h.to_u64()) & 255).to_u8()
+    // Never below the rock: whoever subtracts the one from the other counts on that.
+    let top = std.num.min(g.base[i].to_u64() + h.to_u64(), 255).to_u8()
     let kind = if h == 0 { ROCK } else { what }
     if g.top[i] != top || g.kind[i] != kind { g.put(i, top, kind) }
 }

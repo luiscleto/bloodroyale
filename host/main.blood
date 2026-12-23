@@ -327,6 +327,9 @@ priv fn say(mut tx: std.bytes.Bytes, line: str) {
     ws_encode_frame(mut tx, true, WS_OP_TEXT, b.view_of(), .None)
 }
 
+/// Passes a line on to somebody at the meeting place, unless too much waits for them already.
+priv fn pass(mut c: Conn, line: str) { if unsent_len(c) <= MAX_MEET_UNSENT { say(mut c.tx, line) } }
+
 priv fn slot_of(conns: Vec<Conn>, serial: u32) -> Option<u64> {
     for k in 0..conns.len() { if conns[k].serial == serial && conns[k].phase is Phase.Meet && !conns[k].closing { return .Some(k) } }
     .None
@@ -357,13 +360,16 @@ priv fn handle_meet(slot: u64, now: u64, line: str, mut conns: Vec<Conn>, mut ro
             }
             if f[0] == "knock" && f.len() == 2 {
                 if !limits.try_join_addr(conns[slot].addr, now) { dismiss(mut conns[slot], WS_CLOSE_TRY_AGAIN, "Wait three seconds."); return true }
+                let coming: u64 = 0
+                for k in 0..conns.len() { if conns[k].party is .Guest { .. } && conns[k].addr == conns[slot].addr { coming += 1 } }
+                if coming >= GUESTS_PER_ADDR { dismiss(mut conns[slot], WS_CLOSE_TRY_AGAIN, "Wait three seconds."); return true }
                 let .Some(i) = rooms.find(f[1]) else { dismiss(mut conns[slot], WS_CLOSE_TRY_AGAIN, "There is no such room. Perhaps it has closed."); return true }
                 let l = rooms.list[i]
                 if rooms.barred(l.code, conns[slot].addr, now) { dismiss(mut conns[slot], WS_CLOSE_TRY_AGAIN, "You were thrown out of there. Come back later."); return true }
                 let .Some(k) = slot_of(conns, l.host) else { dismiss(mut conns[slot], WS_CLOSE_TRY_AGAIN, "There is no such room. Perhaps it has closed."); return true }
                 conns[slot].party = Party.Guest { host: l.host }
                 say(mut conns[slot].tx, "room\t${l.name}\t${if l.locked { "1" } else { "0" }}\t${l.version}")
-                say(mut conns[k].tx, "knock\t$serial")
+                pass(mut conns[k], "knock\t$serial")
                 rooms.knock(i, serial, conns[slot].addr)
                 rooms.stirred = true
                 return true
@@ -382,14 +388,14 @@ priv fn handle_meet(slot: u64, now: u64, line: str, mut conns: Vec<Conn>, mut ro
             let .Some(k) = guest else { return true }
             if f[0] != "word" || f.len() != 3 { return false }
             if conns[k].closing { return true }
-            say(mut conns[k].tx, "word\t${f[2]}")
+            pass(mut conns[k], "word\t${f[2]}")
             rooms.stirred = true
             true
         }
         .Guest { host } => {
             conns[slot].words += 1
             if f[0] != "word" || f.len() != 2 || conns[slot].words > MAX_GUEST_WORDS { return false }
-            if slot_of(conns, host) is .Some(k) { say(mut conns[k].tx, "word\t$serial\t${f[1]}"); rooms.stirred = true }
+            if slot_of(conns, host) is .Some(k) { pass(mut conns[k], "word\t$serial\t${f[1]}"); rooms.stirred = true }
             true
         }
     }
@@ -445,7 +451,7 @@ priv fn close_conn(
             }
         }
         .Guest { host } => {
-            if slot_of(conns, host) is .Some(k) { say(mut conns[k].tx, "gone\t$serial"); rooms.stirred = true }
+            if slot_of(conns, host) is .Some(k) { pass(mut conns[k], "gone\t$serial"); rooms.stirred = true }
         }
     }
     conns[slot].party = Party.Nobody
@@ -591,7 +597,7 @@ priv fn handle_http(
     }
 
     if read_static_file(cfg.docs_dir, docs_root, req.target) is .Some((ctype, bytes)) {
-        push_http_response(mut conns[slot].tx, "200 OK", ctype, "", bytes.view_of(), head_only)
+        push_http_response(mut conns[slot].tx, "200 OK", ctype, "Content-Security-Policy: $PAGE_RULES; frame-ancestors 'self'\r\n", bytes.view_of(), head_only)
     } else {
         push_http_empty(mut conns[slot].tx, "404 Not Found", "")
     }
@@ -630,7 +636,8 @@ priv fn handle_ws(
                     conns[slot].closing = true
                     break
                 } else if frame.opcode == WS_OP_PING {
-                    ws_encode_frame(mut conns[slot].tx, true, WS_OP_PONG, frame.payload.view_of(), .None)
+                    // Nobody who doesn't read needs an answer.
+                    if unsent_len(conns[slot]) <= MAX_UNSENT_BYTES { ws_encode_frame(mut conns[slot].tx, true, WS_OP_PONG, frame.payload.view_of(), .None) }
                     continue
                 } else if frame.opcode == WS_OP_PONG {
                     continue

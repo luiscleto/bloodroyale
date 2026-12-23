@@ -186,6 +186,30 @@ test "a lying arena can't break the page" {
     assert b.x >= 1.0 && b.x < royale.hell.WORLD && b.y >= 1.0 && b.y < royale.hell.WORLD
 }
 
+test "no arena can lay the ground below its rock, or have the world made twice in a frame" {
+    let p = meet(300, 0)
+    for _ in 0..4u64 { p.tick() }
+    let out = std.bytes.Bytes.new()
+    // A tile of 256 columns, each as high as a byte can say.
+    out.push_bytes([royale.hell.M_TILE, 2, 2, 0, 0, 0])
+    for _ in 0..256u64 { out.push_bytes([64u8, 255]) }
+    // The same world by another seed, twice.
+    for seed in 1..3u8 {
+        out.push_bytes([royale.hell.M_HELLO, 21, 0, 0, royale.hell.VERSION, 0, 0, 0, 0, seed, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 44, 1, 0, 0])
+    }
+    let lay = out.view_of()
+    p.view.heard(lay[0..518])
+    for i in 0..royale.hell.SIDE * royale.hell.SIDE { assert p.view.ground.top[i] >= p.view.ground.base[i] }
+    p.view.heard(lay)
+    assert p.view.seed == 1
+    // Nor is anybody more than a god.
+    let snap = std.bytes.Bytes.new()
+    snap.push_bytes([royale.hell.M_SNAP, 129, 0, 0])
+    for _ in 0..129u64 { snap.push_byte(255) }
+    p.view.heard(snap.view_of())
+    assert p.view.me.rank == royale.hell.GOD
+}
+
 test "bedrock is the same everywhere" {
     // tools/check.mjs asks the page's own WebAssembly for these.
     assert rock_sum(1) == 1128274524

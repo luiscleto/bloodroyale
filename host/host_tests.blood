@@ -363,6 +363,47 @@ test "whoever is thrown out of a room stays out for ten minutes" {
     assert lim.is_barred("a", 99)
 }
 
+test "nobody gets a room with another secret that leads to the same code" {
+    let r = Rooms.new(3)
+    let secret = "0123456789abcdef"
+    let code = code_of(secret)
+    r.prune(100)
+    assert r.open(secret, "pit", 8, 100, 5, false, true, 1, "h") is .Ok(_)
+    // As if theirs had led to it.
+    r.list[0].secret = "somebody else's secret"
+    assert r.open(secret, "mine now", 8, 100, 5, false, true, 2, "x") is .Err(_)
+    assert r.list.len() == 1 && r.list[0].host == 1
+    // Nor while its host may still come back, who can.
+    r.close(1)
+    assert r.open(secret, "mine now", 8, 100, 5, false, true, 2, "x") is .Err(_)
+    r.kept[0].secret = secret.clone()
+    assert r.open(secret, "pit", 8, 100, 5, false, true, 3, "h") == .Ok(code)
+    r.close(3)
+    assert r.kept.len() == 1
+    r.prune(100 + KEPT_NS)
+    assert r.kept.len() == 0
+}
+
+test "one room can't use up what keeps people out of the others" {
+    let r = Rooms.new(3)
+    assert r.open("0123456789abcdef", "pit", 8, 100, 5, false, true, 1, "h") is .Ok(_)
+    assert r.open("another secret of mine", "pit", 8, 100, 5, false, true, 2, "x") is .Ok(_)
+    r.knock(1, 7, "a")
+    for _ in 0..3000u64 { r.bar(1, 7, 5) }
+    assert r.bars.len() == 1
+    for g in 100..400u32 { r.knock(1, g, "addr $g"); r.bar(1, g, 5) }
+    assert r.bars.len() == BARS_PER_ROOM
+    r.knock(0, 8, "b")
+    r.bar(0, 8, 5)
+    assert r.barred(r.list[0].code, "b", 6) && r.barred(r.list[1].code, "addr 399", 6) && !r.barred(r.list[1].code, "a", 6)
+    // Whoever knocked last is known, however many did.
+    for g in 1000..1499u32 { r.knock(0, g, "c") }
+    r.bar(0, 1498, 5)
+    assert r.list[0].knocks.len() == 500 && r.barred(r.list[0].code, "c", 6)
+    r.knock(0, 2000, "d")
+    assert r.list[0].knocks.len() == 500
+}
+
 test "servers are listed while they say they are there, and never as an address in somebody's house" {
     let r = Rooms.new(2)
     assert r.announce("Hell.Example.com", "a", 0)

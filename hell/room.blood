@@ -166,12 +166,13 @@ pub fn Room.hear(mut r: Room, n: u32, packet: [u8]) -> bool {
     if i >= r.members.len() || !r.members[i].here || packet.len() < 2 { return true }
     match packet[0] {
         P_SAY => {
-            let line = spoken(std.bytes.to_str(packet[1..packet.len()]) ?? "", LINE)
-            if line.len() == 0 { return true }
             // A line every second and a half, with four to spare.
             r.members[i].breath = std.f32.min(r.members[i].breath + (r.clock - r.members[i].breathed) / 1.5, 4.0)
             r.members[i].breathed = r.clock
             if r.members[i].breath < 1.0 || r.breath < 1.0 { r.owe(i, NO_MEMBER, "", "Too much shouting. Wait a moment."); return true }
+            // Reading what was said takes longer than all the rest, so it comes after.
+            let line = spoken(std.bytes.to_str(packet[1..packet.len()]) ?? "", LINE)
+            if line.len() == 0 { return true }
             r.members[i].breath -= 1.0
             r.breath -= 1.0
             let name = r.members[i].name.clone()

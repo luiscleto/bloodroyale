@@ -3,6 +3,8 @@ import { wake } from './blood.js'
 
 let b, handle, said, due, awake = true, open = false
 const SPAN = 1000 / 30, guests = new Map(), text = new TextEncoder()
+// As on a server: how long somebody may stand in the door without a word of who they are.
+const DOOR = 10000
 const why = { 1: ['This room has a password, and that is not it.', 4001], 2: ['The room is full.', 0], 3: ['', 0] }
 
 function take(n, more) {
@@ -17,6 +19,7 @@ function tick() {
   // Nobody watches a hidden page, unless there are guests.
   if (!awake && !open) { due = now + SPAN; return setTimeout(tick, 200) }
   if (now - due > SPAN * 6) due = now
+  for (const [seat, g] of guests) if (now > g.by && !g.out) { g.out = true; g.in = false; postMessage({ bye: seat, code: 0, why: 'You never said who you are.' }) }
   let steps = 0
   while (due <= now && steps < 6) {
     const t = performance.now()
@@ -60,9 +63,9 @@ onmessage = async ({ data }) => {
     const g = guests.get(data.from)
     if (!g || g.out) return
     const no = b.lend(data.say, (at, n) => b.x.solo_guest(handle, data.from, at, n))
-    if (no) { g.out = true; g.in = false; postMessage({ bye: data.from, why: why[no][0], code: why[no][1] }) } else g.in = true
+    if (no) { g.out = true; g.in = false; postMessage({ bye: data.from, why: why[no][0], code: why[no][1] }) } else { g.in = true; if (data.say[0] === 1 || data.say[0] === 3) g.by = Infinity }
   } else if (data.say) b.lend(data.say, (at, n) => b.x.solo_hear(handle, at, n))
-  if (data.enter !== undefined) { const seat = b.x.solo_enter(handle); guests.set(seat, { away: 0 }); postMessage({ seat, guest: data.enter }) }
+  if (data.enter !== undefined) { const seat = b.x.solo_enter(handle); guests.set(seat, { away: 0, by: performance.now() + DOOR }); postMessage({ seat, guest: data.enter }) }
   if (data.gone !== undefined && guests.delete(data.gone)) b.x.solo_gone(handle, data.gone)
   if (data.sent !== undefined) { const g = guests.get(data.sent); if (g) g.away-- }
   if (data.watch) b.x.solo_watch(handle)

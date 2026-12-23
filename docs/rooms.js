@@ -15,11 +15,13 @@ const flat = s => String(s).replace(/[\t\r\n]/g, ' ')
 // Both ends of a connection in the making: what one says goes to the other by way of the meeting place.
 function link(say) {
   const pc = new RTCPeerConnection(NETS), early = []
-  let known = false
+  let known = false, words = 0
   pc.onicecandidate = e => { if (e.candidate) say(JSON.stringify({ ice: e.candidate })) }
   return {
     pc,
     async heard(text) {
+      // More than it takes. Each may name an address that this browser then calls at.
+      if (++words > 80) return
       const m = JSON.parse(text)
       if (m.sdp) {
         await pc.setRemoteDescription(m.sdp); known = true
@@ -122,7 +124,7 @@ export function visit(url, code, on) {
     late = setTimeout(() => end('No way through to that room. Its network or yours blocks direct connections.'), PATIENCE)
     c = pc.createDataChannel('hell'); c.binaryType = 'arraybuffer'
     c.onopen = () => { clearTimeout(late); up = true; on.open(); line.close() }
-    c.onmessage = e => { if (typeof e.data === 'string') { const m = JSON.parse(e.data); end(String(m.bye), m.code) } else on.frame(e.data) }
+    c.onmessage = e => { if (typeof e.data === 'string') { let m; try { m = JSON.parse(e.data) } catch {} end(String(m?.bye ?? ''), m?.code) } else on.frame(e.data) }
     c.onclose = () => end('The room is gone. Whoever hosted it has left.')
     await pc.setLocalDescription()
     line.say('word', JSON.stringify({ sdp: pc.localDescription }))

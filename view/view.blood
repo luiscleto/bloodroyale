@@ -197,6 +197,8 @@ fn View.note(mut v: View, move text: str, mine: bool) {
 /// One frame from the arena.
 fn View.heard(mut v: View, frame: [u8]) {
     let at: u64 = 0
+    // What an arena says once a frame at most. Some of it takes long to read, and a bad one might say it a thousand times.
+    let said: u32 = 0
     while at + 4 <= frame.len() {
         let kind = frame[at]
         let long = royale.hell.u24_at(frame, at + 1).to_u64()
@@ -204,6 +206,10 @@ fn View.heard(mut v: View, frame: [u8]) {
         if at + long > frame.len() { return }
         let body = frame[at..at + long]
         at += long
+        if kind < 32 && kind != royale.hell.M_TILE && kind != royale.hell.M_CHAT && kind != royale.hell.M_END {
+            if said & (1u32 << kind) != 0 { continue }
+            said = said | (1u32 << kind)
+        }
         if kind == royale.hell.M_HELLO { v.hello(body); continue }
         if kind == royale.hell.M_GUISES { v.read_guises(body); continue }
         if !v.ready { continue }
@@ -417,7 +423,7 @@ priv fn View.snap(mut v: View, b: [u8]) {
     m.best = f[18]
     m.lived = f[19]
     m.life = b[tail + 1]
-    m.rank = b[tail + 2]
+    m.rank = std.num.min(b[tail + 2], royale.hell.GOD)
     let act = b[tail + 3]
     let blow = royale.hell.is_blow(act)
     if m.life != 2 || !(blow || act == royale.hell.IDLE) {

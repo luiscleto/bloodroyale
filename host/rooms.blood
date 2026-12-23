@@ -10,10 +10,19 @@ pub const MAX_MEET_FRAME: u64 = 16384
 pub const MAX_GUEST_WORDS: u32 = 64
 pub const GUEST_TIMEOUT_NS: u64 = 120_000_000_000
 pub const ROOMS_PER_ADDR: u64 = 2
+/// Guests of one address who may be on their way into rooms at the same time. It takes them seconds.
+pub const GUESTS_PER_ADDR: u64 = 4
+/// Bytes that may wait for somebody here. What is said to them beyond that is lost.
+pub const MAX_MEET_UNSENT: u64 = 262144
 pub const ARENA_LIFE_NS: u64 = 180_000_000_000
 pub const MAX_ARENAS: u64 = 100
 /// How long somebody who was thrown out stays out.
 pub const BAR_NS: u64 = 600_000_000_000
+/// Whom one room may keep out at a time, and how long its code stays its host's after the line is gone.
+const BARS_PER_ROOM: u64 = 50
+const KEPT_NS: u64 = 600_000_000_000
+const KEPT_PER_ADDR: u64 = 8
+const MAX_KEPT: u64 = 2000
 
 priv struct Knock { guest: u32, addr: str }
 
@@ -29,6 +38,8 @@ pub struct Listing {
     /// The connection of the browser that hosts it.
     pub host: u32
     addr: str
+    /// What its host proves to be its host with.
+    secret: str
     /// Who knocked, by connection and address, to keep out whoever is thrown out later.
     knocks: Vec<Knock>
 }
@@ -37,17 +48,23 @@ priv struct Arena { at: str, addr: str, until_ns: u64 }
 
 priv struct Bar { code: str, addr: str, until_ns: u64 }
 
+/// A room whose host is gone, perhaps not for long.
+priv struct Kept { code: str, secret: str, addr: str, until_ns: u64 }
+
 pub struct Rooms {
     /// The most there may be. 0 when this server is no meeting place.
     pub most: u64
     pub list: Vec<Listing>
     arenas: Vec<Arena>
     bars: Vec<Bar>
+    kept: Vec<Kept>
+    /// When it was last tidied.
+    clock: u64
     /// Somebody was sent something outside their own turn.
     stirred: bool
 }
 
-pub fn Rooms.new(most: u64) -> Rooms { Rooms { most, list: [], arenas: [], bars: [], stirred: false } }
+pub fn Rooms.new(most: u64) -> Rooms { Rooms { most, list: [], arenas: [], bars: [], kept: [], clock: 0, stirred: false } }
 
 const DREAD: [str; 32] = [
     "skull", "bone", "ash", "gore", "maw", "claw", "horn", "fang", "tomb", "pyre", "scar", "wrath", "dread", "grave", "ember", "thorn",
@@ -55,7 +72,7 @@ const DREAD: [str; 32] = [
 ]
 
 /// A room's code follows from a secret only its host knows, so the host can come back to it after a broken
-/// line, and nobody else can take it.
+/// line. Codes are short, so another secret may lead to the same one: `open` asks for the very same.
 pub fn code_of(secret: str) -> str {
     let h = std.crypto.sha256(std.bytes.of_str("blood royale room $secret").view_of())
     let out = std.bytes.Bytes.new()
@@ -70,6 +87,8 @@ pub fn code_of(secret: str) -> str {
 pub fn Rooms.open(mut r: Rooms, secret: str, name: str, most: u64, souls: u64, version: u64, locked: bool, listed: bool, host: u32, addr: str) -> Result<str, str> {
     if secret.len() < 16 || secret.len() > 100 { return .Err("That is no secret.") }
     let code = code_of(secret)
+    for l in r.list { if l.code == code && l.secret != secret { return .Err("That room is somebody else's.") } }
+    for k in r.kept { if k.code == code && k.secret != secret { return .Err("That room is somebody else's.") } }
     let same: u64 = 0
     // The same host again, before its old line was found dead.
     let knocks: Vec<Knock> = []
@@ -81,7 +100,7 @@ pub fn Rooms.open(mut r: Rooms, secret: str, name: str, most: u64, souls: u64, v
     let shown = royale.hell.spoken(name, 40)
     r.list.push(Listing {
         code: code.clone(), name: if shown.len() == 0 { "a room in Hell" } else { shown }, players: 1, most: std.num.clamp(most, 1, 1000)
-        souls: std.num.min(souls, 20000), version, locked, listed, host, addr: addr.clone(), knocks: move knocks
+        souls: std.num.min(souls, 20000), version, locked, listed, host, addr: addr.clone(), secret: secret.clone(), knocks: move knocks
     })
     .Ok(code)
 }
@@ -96,20 +115,39 @@ pub fn Rooms.of_host(r: Rooms, host: u32) -> Option<u64> {
     .None
 }
 
-pub fn Rooms.close(mut r: Rooms, host: u32) { r.list.retain { l => l.host != host } }
+pub fn Rooms.close(mut r: Rooms, host: u32) {
+    let until_ns = r.clock + KEPT_NS
+    for l in r.list {
+        if l.host != host { continue }
+        let (code, addr) = (l.code.clone(), l.addr.clone())
+        r.kept.retain { k => k.code != code }
+        let same: u64 = 0
+        for k in r.kept { if k.addr == addr { same += 1 } }
+        if same < KEPT_PER_ADDR && r.kept.len() < MAX_KEPT { r.kept.push(Kept { code, secret: l.secret.clone(), addr, until_ns }) }
+    }
+    r.list.retain { l => l.host != host }
+}
 
 pub fn Rooms.knock(mut r: Rooms, i: u64, guest: u32, addr: str) {
-    if r.list[i].knocks.len() >= 500 { r.list[i].knocks = [] }
+    // Forgets the oldest, never somebody who may still be in.
+    if r.list[i].knocks.len() >= 500 { let _ = try r.list[i].knocks.remove(0) }
     r.list[i].knocks.push(Knock { guest, addr: addr.clone() })
 }
 
 /// Keeps out a guest who knocked at room `i`.
 pub fn Rooms.bar(mut r: Rooms, i: u64, guest: u32, now: u64) {
-    if r.bars.len() >= 2000 { return }
     let code = r.list[i].code.clone()
     let addr = ""
     for k in r.list[i].knocks { if k.guest == guest { addr = k.addr.clone() } }
-    if addr.len() > 0 { r.bars.push(Bar { code, addr, until_ns: now + BAR_NS }) }
+    if addr.len() == 0 { return }
+    // Each only once, and no more than a room's share, so that one room can't use up what all have.
+    r.bars.retain { b => b.code != code || b.addr != addr }
+    let mine: u64 = 0
+    for b in r.bars { if b.code == code { mine += 1 } }
+    if mine >= BARS_PER_ROOM {
+        for k in 0..r.bars.len() { if r.bars[k].code == code { let _ = try r.bars.remove(k); break } }
+    }
+    r.bars.push(Bar { code, addr, until_ns: now + BAR_NS })
 }
 
 pub fn Rooms.barred(r: Rooms, code: str, addr: str, now: u64) -> bool {
@@ -120,6 +158,8 @@ pub fn Rooms.barred(r: Rooms, code: str, addr: str, now: u64) -> bool {
 pub fn Rooms.prune(mut r: Rooms, now: u64) {
     r.arenas.retain { a => a.until_ns > now }
     r.bars.retain { b => b.until_ns > now }
+    r.kept.retain { k => k.until_ns > now }
+    r.clock = now
 }
 
 /// Another server says it is there. It is listed for three minutes; whoever reads the list asks it how it is.
