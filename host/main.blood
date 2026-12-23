@@ -745,10 +745,12 @@ priv fn tell_all(
         // Whoever is left out is owed: a viewer remembers what it hasn't told.
         if purse.rate > 0 && promised >= purse.left { purse.turn = slot; break }
         if !(conns[slot].phase is Phase.Joined) || conns[slot].closing { continue }
-        if unsent_len(conns[slot]) > MAX_UNSENT_BYTES || !conns[slot].pace.may() { continue }
+        if unsent_len(conns[slot]) > MAX_UNSENT_BYTES { continue }
+        let room_left = conns[slot].pace.room(world.tick)
+        if room_left == 0 { continue }
         let opt = std.mem.replace(mut conns[slot].viewer, .None)
         if move opt is .Some(v) {
-            v.budget = std.num.min(share, conns[slot].pace.budget)
+            v.budget = std.num.min(share, room_left)
             promised += v.budget.to_i64()
             conns[slot].pace.tell(world.tick)
             let talk = std.bytes.Bytes.new()

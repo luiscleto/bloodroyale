@@ -5,23 +5,31 @@ namespace royale.host
 /// Ticks a player may be behind their line's own delay before they are told nothing more.
 const SLACK: u32 = 8
 const LEAST_PACE: u64 = 1000
+/// Three seconds: that line is dead, and gets nothing until it wakes.
+const MOST_BEHIND: u32 = 90
 
 @derive(Copy)
 pub struct Pace {
     /// Whether this player's page says what it has seen. Older ones don't, and are told everything.
     speaks: bool = false
     /// The last tick told, and the last one seen.
-    told: u32 = 0
+    pub told: u32 = 0
     seen: u32 = 0
     /// The line's own delay there and back, in ticks: the least there was.
     least: u32 = 0
     eased: u32 = 0
     drifted: u32 = 0
     /// Bytes a frame may take.
-    pub budget: u64 = royale.hell.BUDGET
+    budget: u64 = royale.hell.BUDGET
 }
 
-pub fn Pace.may(p: Pace) -> bool { !p.speaks || p.told.saturating_sub(p.seen) <= p.least + SLACK }
+/// How many bytes this player may be told at `now`, or none. Behind, they still get a small frame now and then:
+/// a line can turn slow without being full, and then holding everything back only makes it worse.
+pub fn Pace.room(p: Pace, now: u32) -> u64 {
+    let behind = p.told.saturating_sub(p.seen)
+    if !p.speaks || behind <= p.least + SLACK { return p.budget }
+    if behind <= MOST_BEHIND && now.saturating_sub(p.told) >= 4 { LEAST_PACE } else { 0 }
+}
 
 pub fn Pace.tell(mut p: Pace, tick: u32) { p.told = tick }
 

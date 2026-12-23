@@ -68,7 +68,7 @@ the same frames as the arena's: `M_CHAT` and `M_ROOM`.
 
 A phone's line that is a little too thin takes in all it is given and hands it over seconds later. So a page says the last tick
 it has seen (`P_SEEN`), and `host/pace.blood` keeps a player from falling more than a quarter of a second behind their line's own
-delay: smaller frames first, which means fewer far demons, then fewer frames. A page that never says it is told everything.
+delay: smaller frames first, which means fewer far demons, then fewer frames, but never none until the line is dead. A page that never says it is told everything.
 Whoever isn't heard for half a second lets go of all buttons.
 
 ## Rooms

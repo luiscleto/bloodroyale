@@ -371,12 +371,12 @@ test "servers are listed while they say they are there, and never as an address 
 test "a thin line is told less, a good one everything, and an old page is left alone" {
     // An old page never says what it saw.
     let old = Pace {}
-    for t in 1..500u32 { assert old.may(); old.tell(t * 2) }
+    for t in 1..500u32 { assert old.room(t * 2) == royale.hell.BUDGET; old.tell(t * 2) }
     // A good line, six ticks there and back.
     let good = Pace {}
     let now: u32 = 100
     while now < 1000 {
-        assert good.may()
+        assert good.room(now) == royale.hell.BUDGET
         good.tell(now)
         good.see(now - 6, now)
         now += 2
@@ -394,17 +394,34 @@ test "a thin line is told less, a good one everything, and an old page is left a
             if t > 1000 { worst = std.num.max(worst, t - sent[first].0) }
             first += 1
         }
-        if t % 2 == 0 && thin.may() {
+        if t % 2 == 0 && thin.room(t) > 0 {
+            let size = thin.room(t)
             thin.tell(t)
-            free = std.f32.max(free, t.to_f32()) + thin.budget.to_f32() / 1000.0
+            free = std.f32.max(free, t.to_f32()) + size.to_f32() / 1000.0
             sent.push((t, free + 6.0))
         }
     }
     assert worst < 24
-    assert thin.budget < 3000 && sent.len() > 1000
+    assert thin.room(4000) < 3000 && sent.len() > 1000
     // Words that can't be true change nothing.
     let liar = Pace {}
     liar.tell(50)
     liar.see(4000000000, 60)
-    assert liar.may() && liar.budget == royale.hell.BUDGET
+    assert liar.room(60) == royale.hell.BUDGET
+}
+
+test "a line that turns slow still gets small frames, and a dead one gets nothing" {
+    let p = Pace {}
+    for t in 1..100u32 { p.tell(t); p.see(t, t) }
+    let told: u64 = 0
+    // Not a word back from here on.
+    for t in 100..400u32 {
+        let n = p.room(t)
+        if n == 0 { continue }
+        if t > 112 { assert n <= 1000 && t < 196; told += 1 }
+        p.tell(t)
+    }
+    assert told > 15
+    p.see(p.told, 401)
+    assert p.room(401) > 0
 }
