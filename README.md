@@ -35,7 +35,7 @@ Pick one of six demons, or make your own: weapon, skin, glow, horns and mask. Yo
 | Spine whip | two lashes, and one that drags them to you | reaches farthest; wounds go on bleeding |
 | Rib bow | an arrow, another, then three | weak, from very far away |
 
-Each also has a blow for when you are in the air. Demons nobody plays carry all six.
+Each also has a blow for when you are in the air. Demons nobody plays carry all six and wear every look, as often as each other. The first time you join, the page asks who you are.
 
 ## Beasts
 
@@ -50,7 +50,7 @@ They roam, hunt and fight everyone, and their blood is worth having.
 | Widow | rare | spins webs that hold you |
 | Colossus, Wyrm, Queen | a few in the whole arena | **behemoths**, each with a name, a health bar and its own way of killing you |
 
-New arrivals are born near a nest and away from the strong. Demons and beasts take little notice of you until you hit them or become a Devil, and no more than a few go for one player at a time. Blows hurt players less, above all small ones, and a few quiet seconds heal you. Whoever dies rises with a little of the blood they had. Other players are under no such orders.
+New arrivals are born near a nest and away from the strong. Demons and beasts take little notice of you until you hit them or become a Devil, and no more than a few go for one player at a time. Blows hurt players less, above all small ones, and a few quiet seconds begin to heal you. Whoever dies rises with a little of the blood they had. Other players are under no such orders.
 
 A steed grows to fit its rider. It is faster than you are, tramples what is in the way, and Shift makes it charge. Others can kill it under you, which throws you to the ground. Demons ride too.
 
@@ -84,7 +84,7 @@ Enter opens the chat when others are around. Nothing said is kept. A basic filte
 
 ## Host an arena
 
-Needs Blood 0.0.19 and `wasm-ld` (package `lld`).
+Needs Blood 0.0.19 and `wasm-ld` (package `lld`). With 0.0.21 the tests and the server build too, but linking the page crashes `lld` 23.
 
 ```sh
 ./build.sh                                               # the page

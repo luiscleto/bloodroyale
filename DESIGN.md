@@ -33,13 +33,14 @@ VORR, the Thirst, is our own god. No Warhammer names, symbols or quotes.
    rider falls, stunned.
 9. **The new are left alone.** A player below Devil is overlooked by every mind it hasn't struck, and below Horror by
    those two ranks above. At most two minds or so go for one player below Horror. A player takes 30% of a blow as a
-   Beast and 70% as a Titan, heals after 2.5 quiet seconds, rises with a fifth of the blood lost (24 at most), and is born where prey is near and the strong are far. Behemoths don't climb out beside one. Over
+   Beast and 70% as a Titan, heals 5% a second after 3.5 quiet ones and a little with every kill, rises with a fifth of the blood lost (24 at most), and is born where prey is near and the strong are far. Behemoths don't climb out beside one. Over
    half of all souls are husks and grubs, which demons hardly bother with.
 10. **The dead choose.** A player stays dead until they ask to rise. Until then they see through whoever drank
    them, or whoever they pick. The living only ever see for themselves, so nobody can scout.
 
 11. **A weapon is a table.** `hell/arms.blood` says how long, hard, wide and far each blow of each weapon is. The arena,
    the minds and the page's prediction all read it. A bow's arrows keep to the ground, so nobody aims up or down.
+   The arm finds whoever is close by itself; it never turns the view, nor the way somebody runs.
 
 ## Parts
 
@@ -51,6 +52,7 @@ VORR, the Thirst, is our own god. No Warhammer names, symbols or quotes.
 | `view/` | browser, main thread | reads the wire, predicts, builds geometry and draw calls |
 | `din/` | browser | the synthesiser |
 | `docs/music.js` | browser | the score: four loops, all in E minor at 150 beats a minute, started on one clock so that bars fall together |
+| `docs/ears.js` | browser | every other sound, and the way to the speaker: effects are pressed flat apart from the music, so a crowded fight doesn't push it down |
 | `docs/` | browser | HTML and a little JavaScript: WebGL2, sockets, input, audio |
 
 Solo play runs `hell` in a worker of the same page. It speaks the same bytes as a server, so there is one
@@ -81,7 +83,7 @@ Whoever isn't heard for half a second lets go of all buttons.
 What a player sees is a round trip old. So a page turns and steps each blow towards whoever is in front (`View.help`); a player's
 blow bites from 40 to 66% of the way through instead of at one instant; and it counts where its victim stood in the last ticks,
 as far back as that page sees but never more than seven ticks (`World.recall`). A page tells its own blows from the arena's by
-which of its packets the arena has heard, never by time. With 0.2 s of round trip, 86 of 100 blows at somebody right in front
+which of its packets the arena has heard, never by time. With 0.2 s of round trip, 77 of 100 blows at somebody right in front
 land; before all this, 49 did. `landing` in `view/view_tests.blood` measures it.
 
 ## Who is who

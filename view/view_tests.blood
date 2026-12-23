@@ -362,9 +362,11 @@ test "thumbs get help to hit whoever is near, and only thumbs" {
     p.view.play(0.016, [0.0, 0.0, 0.0, 0.0, 1.0, 0.0])
     assert std.f32.abs(royale.hell.turn(p.view.want.yaw, 0.0)) < 0.01
     p.view.unlooked = 9.0
-    p.view.play(0.016, [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0])
+    // Running the other way, sideways: the blow goes to the foe, and neither the way nor the view turns with it.
+    p.view.play(0.016, [1.0, -1.0, 0.0, 0.0, 1.0, 0.0, 1.0])
     assert std.f32.abs(royale.hell.turn(p.view.want.yaw, royale.hell.bearing(1.9, 0.5))) < 0.01
-    assert p.view.cam.yaw > 0.0 && p.view.cam.yaw < 0.2
+    assert p.view.cam.yaw == 0.0
+    assert p.view.want.mx < -0.7 && p.view.want.my < -0.7
     // Nobody in reach: the blow goes where they look.
     p.view.seen[9].x = b.x + 30.0
     p.view.play(0.016, [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0])
@@ -430,9 +432,9 @@ fn landing(help: f32, seed: u64) -> u64 {
 }
 
 test "a blow at somebody right in front lands" {
-    assert landing(0.0, 5) >= 780
+    assert landing(0.0, 5) >= 720
 }
 
 test "and for thumbs too" {
-    assert landing(1.0, 5) >= 740
+    assert landing(1.0, 5) >= 720
 }

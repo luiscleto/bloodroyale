@@ -123,12 +123,8 @@ pub fn sane(guise: u16) -> u16 { guise_of(arm_of(guise), (guise >> 3) & 15, (gui
 @overflow(wrap)
 pub fn born_as(seed: u64, id: u32) -> u16 {
     let r = std.rand.splitmix_word(seed + 7331, id.to_u64())
-    let arm = [AXE, AXE, AXE, AXE, AXE, AXE, SWORD, SWORD, SWORD, HAMMER, HAMMER, HALBERD, HALBERD, HALBERD, WHIP, BOW][r & 15]
-    // Most of Hell is the colour of meat.
-    let hide: u16 = if (r >> 4) & 3 < 2 { 0 } else { ((r >> 6) % 10).to_u16() }
-    let glow: u16 = if (r >> 12) & 3 != 0 { 0 } else { ((r >> 14) & 7).to_u16() }
-    let mask: u16 = if (r >> 20) & 3 != 0 { 0 } else { ((r >> 22) & 3).to_u16() }
-    guise_of(arm, hide, glow, ((r >> 24) % 6).to_u16(), mask)
+    // Everything there is, and all of it equally often.
+    guise_of(((r >> 8) % 6).to_u8(), ((r >> 16) % 10).to_u16(), ((r >> 24) & 7).to_u16(), ((r >> 32) % 6).to_u16(), ((r >> 40) & 3).to_u16())
 }
 
 /// Says what a player wants to be from their next life on, or at once if this one has hardly begun.

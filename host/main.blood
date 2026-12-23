@@ -83,6 +83,26 @@ priv struct Conn {
     pace: Pace = Pace {}
 }
 
+/// Lines on which all is said, kept a moment longer so that their last words arrive.
+const MAX_PARTING: u64 = 256
+const PARTING_NS: u64 = 2_000_000_000
+priv struct Parting { fd: std.os.Fd, until_ns: u64 }
+
+/// Lets go of whoever has hung up too, or had their time.
+priv fn part(mut parting: Vec<Parting>, now: u64) needs { std.sys.Net } {
+    let k: u64 = 0
+    while k < parting.len() {
+        let bin = std.bytes.Bytes.new()
+        let got = recv_nb(parting[k].fd, mut bin, 4096)
+        if got == 0i64 || got < -1i64 || now >= parting[k].until_ns {
+            match move (try parting.remove(k)) {
+                .Ok(Parting { fd, .. }) => std.sys.Net.close_quiet(move fd)
+                .Err(_) => return
+            }
+        } else { k += 1 }
+    }
+}
+
 priv struct TellJob {
     slot: u64
     viewer: royale.hell.Viewer
@@ -189,7 +209,7 @@ priv fn random_seed() -> u64 needs { std.sys.Random, std.sys.Clock } {
 }
 
 /// A key for the owner of an arena who didn't bring one.
-priv fn make_key() -> str needs { std.sys.Random, std.sys.Clock } {
+priv fn make_key() -> str needs { std.sys.Random } {
     let glyphs = "abcdefghijkmnpqrstuvwxyz23456789"
     let out = std.bytes.Bytes.new()
     let .Ok(raw) = (try std.sys.Random.bytes(12)) else { return "" }
@@ -419,7 +439,8 @@ priv fn close_conn(
     mut rooms: Rooms,
     mut limits: Limits,
     mut joined: u64,
-) needs { std.sys.Net, std.sys.Poll } {
+    mut parting: Vec<Parting>,
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc } {
     if conns[slot].phase is Phase.Free { return }
     let prev_v = std.mem.replace(mut conns[slot].viewer, .None)
     if move prev_v is .Some(v) {
@@ -439,7 +460,12 @@ priv fn close_conn(
             .Ok(_) => ()
             .Err(_) => ()
         }
-        std.sys.Net.close_quiet(move cfd)
+        // Closed with something still unread, a line is torn down, and the last words are lost on the way.
+        if conns[slot].closing && !(conns[slot].phase is Phase.Http) && parting.len() < MAX_PARTING && (try std.os.shutdown_write(cfd)) is .Ok(_) {
+            parting.push(Parting { fd: move cfd, until_ns: std.sys.Clock.now() + PARTING_NS })
+        } else {
+            std.sys.Net.close_quiet(move cfd)
+        }
     }
     if conns[slot].rx.cap() > 0u64 { conns[slot].rx = std.bytes.Bytes.new() }
     if conns[slot].tx.cap() > 0u64 { conns[slot].tx = std.bytes.Bytes.new() }
@@ -834,31 +860,32 @@ priv fn sweep_connections(
     mut limits: Limits,
     mut joined: u64,
     mut stats: Stats,
-) needs { std.sys.Net, std.sys.Poll } {
+    mut parting: Vec<Parting>,
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc } {
     for slot in 0..conns.len() {
         let ph = conns[slot].phase
         if ph is Phase.Free { continue }
         if conns[slot].closing && !conns[slot].want_write {
-            close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined)
+            close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined, mut parting)
             continue
         }
         if conns[slot].unsent_since_ns > 0u64 && now >= conns[slot].unsent_since_ns &&
             now - conns[slot].unsent_since_ns > UNSENT_TIMEOUT_NS
         {
-            close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined)
+            close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined, mut parting)
             continue
         }
         let patience = match conns[slot].party { .Guest { .. } => GUEST_TIMEOUT_NS, _ => HELLO_TIMEOUT_NS }
         let waits = ph is Phase.Http || ph is Phase.Hello || (ph is Phase.Meet && conns[slot].party != Party.Host)
         if waits && now >= conns[slot].opened_ns && now - conns[slot].opened_ns > patience
         {
-            close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined)
+            close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined, mut parting)
             continue
         }
         if ph is Phase.Joined || (ph is Phase.Meet && conns[slot].party == Party.Host) {
             if conns[slot].ping_sent_ns > 0u64 {
                 if now >= conns[slot].ping_sent_ns && now - conns[slot].ping_sent_ns >= DEAD_TIMEOUT_NS {
-                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined)
+                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined, mut parting)
                     continue
                 }
             } else if now >= conns[slot].last_rx_ns && now - conns[slot].last_rx_ns >= PING_IDLE_NS {
@@ -866,7 +893,7 @@ priv fn sweep_connections(
                 ws_encode_frame(mut conns[slot].tx, true, WS_OP_PING, empty, .None)
                 conns[slot].ping_sent_ns = now
                 if !flush_conn(slot, now, mut fds, mut conns, mut poller, mut stats) {
-                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined)
+                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined, mut parting)
                 }
             }
         }
@@ -1101,6 +1128,7 @@ priv fn run_server(cfg: Config)
     let free: Vec<u32> = []
     let events: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
     let joined: u64 = 0
+    let parting: Vec<Parting> = []
 
     let start_ns = std.sys.Clock.now()
     let tick_base_ns = start_ns
@@ -1163,7 +1191,7 @@ priv fn run_server(cfg: Config)
             if world.due() {
                 let drop_slots = tell_all(world, mut room, t0, mut fds, mut conns, mut poller, mut stats, mut purse)
                 for slot in drop_slots {
-                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined)
+                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined, mut parting)
                 }
             }
             let dt = std.sys.Clock.now() - t0
@@ -1181,7 +1209,7 @@ priv fn run_server(cfg: Config)
         }
 
         if now >= last_housekeep_ns + HOUSEKEEP_NS {
-            sweep_connections(now, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined, mut stats)
+            sweep_connections(now, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined, mut stats, mut parting)
             last_housekeep_ns = now
         }
         if now >= stats.since_ns + STATS_PERIOD_NS {
@@ -1201,6 +1229,7 @@ priv fn run_server(cfg: Config)
             more_accept = accept_batch(listener, now, mut fds, mut conns, mut free, mut poller, mut limits, mut serial)
         }
 
+        if parting.len() > 0 { part(mut parting, now) }
         // Whoever the owner threw out.
         for who in std.mem.replace(mut room.thrown, []) {
             for k in 0..conns.len() {
@@ -1216,7 +1245,7 @@ priv fn run_server(cfg: Config)
             for k in 0..conns.len() {
                 if conns[k].phase is Phase.Free || conns[k].want_write || unsent_len(conns[k]) == 0 { continue }
                 if !flush_conn(k, ev_last, mut fds, mut conns, mut poller, mut stats) || (conns[k].closing && !conns[k].want_write) {
-                    close_conn(k, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined)
+                    close_conn(k, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined, mut parting)
                 }
             }
         }
@@ -1264,11 +1293,11 @@ priv fn run_server(cfg: Config)
 
             if conns[slot].want_write {
                 if !flush_conn(slot, ev_now, mut fds, mut conns, mut poller, mut stats) {
-                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined)
+                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined, mut parting)
                     continue
                 }
                 if conns[slot].closing && !conns[slot].want_write {
-                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined)
+                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined, mut parting)
                     continue
                 }
             }
@@ -1279,7 +1308,7 @@ priv fn run_server(cfg: Config)
             let cap_read: u64 = if conns[slot].phase is Phase.Http { MAX_HEAD_BYTES + 1u64 } else { 1024 }
             let got = if fds[slot] is .Some(ref_fd) { recv_nb(ref_fd, mut conns[slot].rx, cap_read) } else { -2i64 }
             if got == 0i64 || got < -1i64 {
-                close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined)
+                close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined, mut parting)
                 continue
             }
 
@@ -1288,22 +1317,26 @@ priv fn run_server(cfg: Config)
             }
             if !(conns[slot].phase is Phase.Http) && !conns[slot].closing && conns[slot].rx.len() > 0u64 {
                 if !handle_ws(slot, ev_now, cfg, mut conns, mut world, mut room, mut rooms, purse, mut limits, mut joined) {
-                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined)
+                    close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined, mut parting)
                     continue
                 }
             }
 
             if !flush_conn(slot, ev_now, mut fds, mut conns, mut poller, mut stats) {
-                close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined)
+                close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined, mut parting)
                 continue
             }
             if conns[slot].closing && !conns[slot].want_write {
-                close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined)
+                close_conn(slot, mut fds, mut conns, mut free, mut poller, mut world, mut room, mut rooms, mut limits, mut joined, mut parting)
             }
         }
     }
 
     print_stats(std.sys.Clock.now(), world, joined, mut stats)
+    Vec.drain_with<Parting>(move parting) { move p =>
+        let Parting { fd, .. } = move p
+        std.sys.Net.close_quiet(move fd)
+    }
     Vec.drain_with<Option<std.os.Fd>>(move fds) { move opt =>
         if move opt is .Some(cfd) { std.sys.Net.close_quiet(move cfd) }
     }

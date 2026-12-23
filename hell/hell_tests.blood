@@ -805,3 +805,21 @@ test "a blow counts where its owner saw somebody, but nobody sees further back t
         assert !hit[1]
     }
 }
+
+test "demons nobody plays carry every weapon and wear every look about equally often" {
+    let (arms, hides, glows, horns, masks): ([u64; 6], [u64; 10], [u64; 8], [u64; 6], [u64; 4]) = ([0; 6], [0; 10], [0; 8], [0; 6], [0; 4])
+    for id in 0..4000u32 {
+        let g = born_as(77, id)
+        assert g == sane(g)
+        arms[arm_of(g).to_u64()] += 1
+        hides[((g >> 3) & 15).to_u64()] += 1
+        glows[((g >> 7) & 7).to_u64()] += 1
+        horns[((g >> 10) & 7).to_u64()] += 1
+        masks[((g >> 13) & 7).to_u64()] += 1
+    }
+    for n in arms { assert n > 560 && n < 780 }
+    for n in hides { assert n > 320 && n < 480 }
+    for n in glows { assert n > 420 && n < 580 }
+    for n in horns { assert n > 560 && n < 780 }
+    for n in masks { assert n > 900 && n < 1100 }
+}

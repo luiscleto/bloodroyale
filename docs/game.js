@@ -237,7 +237,7 @@ async function list() {
     const no = r.version !== SPEAKS || r.players >= r.most
     if (r.version !== SPEAKS) what.textContent += ', another version'
     go.disabled = look.disabled = no
-    go.onclick = () => descend(r.where); look.onclick = () => descend(r.where, true)
+    go.onclick = () => asMe(() => descend(r.where)); look.onclick = () => descend(r.where, true)
     li.append(name, what, go, look); return li
   })
 }
@@ -260,7 +260,7 @@ $('#openform').onsubmit = e => {
   }))
   $('#rkey').value = ''
 }
-$('#ready').onclose = () => { if (arena.kind !== 'host') return; if ($('#goin').disabled) return home(); come(); dive() }
+$('#ready').onclose = () => { if (arena.kind !== 'host') return; if ($('#goin').disabled) return home(); asMe(() => { come(); dive() }) }
 document.querySelectorAll('.copy').forEach(e => { e.onclick = async () => { const i = e.parentElement.querySelector('input'); try { await navigator.clipboard.writeText(i.value) } catch { i.select(); document.execCommand('copy') }; e.textContent = 'copied'; setTimeout(() => { e.textContent = 'copy' }, 1500) } })
 addEventListener('beforeunload', e => { if (arena?.door?.guests) e.preventDefault() })
 addEventListener('pagehide', () => arena?.close())
@@ -313,7 +313,7 @@ function company() {
 
 // The dead, and those who only came to watch, press the same keys for other things.
 let watching = 0, since = 0, before = 0
-function ask_(what) { if (what === 2 && said[34] === 2) come(); else arena.say(word(what)) }
+function ask_(what) { if (what === 2 && said[34] === 2) asMe(come); else arena.say(word(what)) }
 function spectate(s, t) {
   if (said[34] !== watching) { watching = said[34]; since = t; document.body.dataset.watch = watching; document.querySelectorAll('.again').forEach(e => put(e, watching === 2 ? 'join in' : 'rise again')) }
   const now = (s[4] & 32 ? 4 : 0) | (s[4] & 1 || !phone && s[0] > .5 ? 2 : 0) | (s[4] & 2 || !phone && s[0] < -.5 ? 1 : 0), fresh = now & ~before
@@ -468,32 +468,40 @@ function hall() {
 
 // Who to be
 // ---------
-let came = 'menu'
+let came = 'menu', next = null
+// Whoever plays for the first time says who they are before they come in.
+function asMe(f) { if (dress.chosen) return f(); next = f; came = state; go('dress'); dress.open() }
 const dress = dresser($('#dress'), {
   pack: l => b.x.view_guise(...l), mirror: (...a) => b.x.view_mirror(view, ...a),
-  done() { dress.close(); held(); if (said[34] !== 2 && arena?.kind) arena.say(dressed()); go(came); if (came === 'play' && !phone) $('#hell').requestPointerLock?.()?.catch?.(() => {}) }
+  done() {
+    dress.close(); held(); if (said[34] !== 2 && arena?.kind) arena.say(dressed()); go(came)
+    const f = next; next = null
+    if (f) f(); else if (came === 'play' && !phone) $('#hell').requestPointerLock?.()?.catch?.(() => {})
+  },
+  // Rather not.
+  back() { dress.close(); next = null; if (came === 'menu' && arena.kind === 'host') home(); else go(came) }
 })
-const held = () => { document.querySelectorAll('.who').forEach(e => put(e, `${dress.name}, with ${/^[aeiou]/i.test(dress.arm) ? 'an' : 'a'} ${dress.arm.toLowerCase()}: change`)); $('#thumbs [data-push="1"]').textContent = dress.arm.split(' ').at(-1); put($('#armed'), dress.arm.toLowerCase()) }
+const held = () => { document.querySelectorAll('.who').forEach(e => put(e, !dress.chosen ? 'choose your demon' : `${dress.name}, with ${/^[aeiou]/i.test(dress.arm) ? 'an' : 'a'} ${dress.arm.toLowerCase()}: change`)); $('#thumbs [data-push="1"]').textContent = dress.arm.split(' ').at(-1); put($('#armed'), dress.arm.toLowerCase()) }
 document.querySelectorAll('.who').forEach(e => { e.onclick = () => { came = state; go('dress'); dress.open() } })
 held()
 
 // Doors
 // -----
 $('#name').value = localStorage.royaleName ?? ''
-$('#alone').onclick = () => descend()
+$('#alone').onclick = () => asMe(() => descend())
 $('#look').onclick = () => descend('', true)
-$('#enter').onsubmit = e => { e.preventDefault(); const a = $('#where').value.trim(); if (a) descend(a, e.submitter?.value === 'watch'); else $('#where').focus() }
+$('#enter').onsubmit = e => { e.preventDefault(); const a = $('#where').value.trim(); if (a) e.submitter?.value === 'watch' ? descend(a, true) : asMe(() => descend(a)); else $('#where').focus() }
 document.querySelectorAll('.hall').forEach(e => { e.onclick = hall })
 $('#back').onclick = () => { go('play'); if (!phone) $('#hell').requestPointerLock?.()?.catch?.(() => {}) }
 $('#leave').onclick = () => { arena.leave(); go('menu'); list() }
-document.querySelectorAll('.tune input').forEach(e => { e.value = sound.much; e.oninput = () => { sound.much = +e.value; document.querySelectorAll('.tune input').forEach(o => { o.value = e.value }) } })
+for (const k of ['much', 'din']) { const all = document.querySelectorAll(`.tune .${k}`); all.forEach(e => { e.value = sound[k]; e.oninput = () => { sound[k] = +e.value; all.forEach(o => { o.value = e.value }) } }) }
 const mute = () => document.querySelectorAll('.mute').forEach(e => { e.textContent = sound.on ? 'sound on' : 'sound off' })
 document.querySelectorAll('.mute').forEach(e => { e.onclick = () => { sound.start(); sound.toggle(); mute() } }); mute()
 $('#pause').onclick = () => go('pause')
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return
   if (e.code === 'Escape' && state === 'play') go('pause')
-  if (e.code === 'Escape' && state === 'dress') $('#dress .main').click()
+  if (e.code === 'Escape' && state === 'dress') dress.leave()
   if ((e.code === 'Enter' || e.code === 'KeyT') && state === 'play' && arena.kind !== 'solo') { e.preventDefault(); talk(true) }
   if (e.code === 'KeyM') { sound.toggle(); mute() }
   if (e.code === 'KeyH' && state !== 'play' && state !== 'dress' && !$('#hall').open) hall()

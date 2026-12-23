@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the page's WebAssembly into docs/. Needs blood 0.0.19 and wasm-ld (package lld).
+# Builds the page's WebAssembly into docs/. Needs blood 0.0.19 and wasm-ld (package lld). (Code from 0.0.21 makes lld 23.1.5 recurse without end on view.)
 set -e
 cd "$(dirname "$0")"
 command -v wasm-ld >/dev/null || { echo "build.sh: wasm-ld is missing; install lld" >&2; exit 1; }

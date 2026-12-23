@@ -46,49 +46,39 @@ fn View.play(mut v: View, dt: f32, stick: [f32]) {
     if stick.len() > 6 && stick[6] >= 0.0 && v.me.life == 2 { v.help(dt, stick, buttons) }
 }
 
-/// A blow turns to whoever is in front and steps up to them, so that what looks close enough is. Thumbs get more:
-/// a wider front, a view that follows, and turning by running to one side, so one thumb is enough to get about.
-/// Whoever looks round by themselves is left alone.
+/// A blow goes to whoever is close, wherever the player is running and looking: only the arm turns, never the view or
+/// the way. Thumbs reach all round, and when there is no fight they turn the view by running to one side, so one thumb
+/// is enough to get about.
 fn View.help(mut v: View, dt: f32, stick: [f32], buttons: u8) {
     let thumbs = stick[6] > 0.0
-    v.unlooked = if std.f32.abs(stick[2]) + std.f32.abs(stick[3]) > 0.0005 { 0.0 } else { v.unlooked + dt }
-    let free = thumbs && v.unlooked > 0.35
     let m = v.me
     // A tap goes on helping until the blow has landed.
     let swings = buttons & royale.hell.B_SWING != 0 || (royale.hell.is_blow(m.act) && m.act_t < 0.5 * royale.hell.act_secs(v.arm(v.id), m.act, m.scale))
     let waves = thumbs && !swings && buttons & royale.hell.B_WAVE != 0
+    // In a fight, and a moment after it, the view is theirs alone.
+    v.unlooked = if swings || waves { -1.5 } else if std.f32.abs(stick[2]) + std.f32.abs(stick[3]) > 0.0005 { std.f32.min(v.unlooked, 0.0) } else { v.unlooked + dt }
     if !swings && !waves {
         v.mark = royale.hell.NOBODY
-        if free && std.f32.abs(stick[0]) > 0.25 { v.cam.yaw = std.f32.rem_euclid(v.cam.yaw - stick[0] * 1.5 * dt, std.f32.TAU) }
+        if thumbs && v.unlooked > 0.35 && std.f32.abs(stick[0]) > 0.25 { v.cam.yaw = std.f32.rem_euclid(v.cam.yaw - stick[0] * 1.5 * dt, std.f32.TAU) }
         return
     }
     let bow = v.arm(v.id) == royale.hell.BOW
     if bow && !thumbs { return }
-    let (id, gap, reach) = v.nearest_foe(waves || bow, thumbs)
+    let id = v.nearest_foe(waves || bow, thumbs)
     v.mark = id
     if id == royale.hell.NOBODY { return }
     let o = v.seen[id.to_u64()]
-    let yaw = royale.hell.bearing(o.y - m.body.y, o.x - m.body.x)
-    v.want.yaw = std.f32.rem_euclid(yaw, std.f32.TAU)
-    if swings && !bow {
-        // Steps in, unless the player is on their way somewhere else.
-        let (sin, cos) = std.f32.sin_cos(yaw)
-        let along = v.want.mx * cos + v.want.my * sin
-        let still = v.want.mx * v.want.mx + v.want.my * v.want.my < 0.04
-        if gap > reach * 0.6 && (still || along > 0.35) { v.want.mx = cos; v.want.my = sin }
-        else if gap < reach * 0.35 && along > 0.35 { v.want.mx = v.want.mx * 0.2; v.want.my = v.want.my * 0.2 }
-    }
-    if free { v.cam.yaw = std.f32.rem_euclid(v.cam.yaw + royale.hell.turn(v.cam.yaw, v.want.yaw) * (1.0 - std.f32.exp(-2.4 * dt)), std.f32.TAU) }
+    v.want.yaw = std.f32.rem_euclid(royale.hell.bearing(o.y - m.body.y, o.x - m.body.x), std.f32.TAU)
 }
 
 /// Whom a blow is meant for: close, in view rather than behind, and the same as before if it can be. What flies
-/// goes further, but only to somebody ahead. Also how far off they are, and how far the blow reaches.
-fn View.nearest_foe(v: View, flies: bool, thumbs: bool) -> (u32, f32, f32) {
+/// goes further, but only to somebody ahead.
+fn View.nearest_foe(v: View, flies: bool, thumbs: bool) -> u32 {
     let m = v.me
     let arm = v.arm(v.id)
     let reach = if flies { if arm == royale.hell.BOW { royale.hell.flight_of(m.scale) } else { 8.0 + 7.5 * m.scale } } else { royale.hell.reach_of(m.scale) * royale.hell.blow_of(arm, if royale.hell.is_blow(m.act) { m.act } else { royale.hell.SWING }).long * (if m.mount != royale.hell.NOBODY { 1.35 } else { 1.0 }) }
     let front: f32 = if flies { 0.6 } else if thumbs { 2.7 } else { 0.95 }
-    let best = (royale.hell.NOBODY, 0.0f32, reach)
+    let best = royale.hell.NOBODY
     let least: f32 = 1000000.0
     for i in 0..v.seen.len() {
         let o = v.seen[i]
@@ -103,7 +93,7 @@ fn View.nearest_foe(v: View, flies: bool, thumbs: bool) -> (u32, f32, f32) {
         let cost = gap + off * (if flies { 20.0 } else { 2.8 }) - (if id == v.mark { 1.5 } else { 0.0 })
         // Nobody picks a fight with a giant by accident.
         if o.scale > 2.2 * m.scale { cost += 4.0 }
-        if cost < least { least = cost; best = (id, gap, reach) }
+        if cost < least { least = cost; best = id }
     }
     best
 }
