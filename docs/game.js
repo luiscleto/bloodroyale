@@ -369,7 +369,13 @@ function frame(t) {
 // Words
 // -----
 const el = Object.fromEntries(['rank', 'blood', 'next', 'title', 'sub', 'relic', 'crowd', 'foe'].map(k => [k, $(`#${k}`)]))
-const put = (e, s) => { if (e.textContent !== s) e.textContent = s }
+const put = (e, s) => { if (e.holds !== s) { e.holds = s; write(e, s) } }
+// Names of demons nobody plays come with a mark, which becomes a small picture.
+function write(e, s) {
+  const [first, ...rest] = s.split('⚙')
+  e.textContent = first
+  for (const r of rest) { const i = document.createElement('span'); i.className = 'bot'; i.role = 'img'; i.ariaLabel = 'bot'; e.append(i, r) }
+}
 const glass = $('#map').getContext('2d'), mapped = glass.createImageData(160, 160)
 let drawn = 0
 function hud(t) {
@@ -401,8 +407,8 @@ function hud(t) {
     $('#title').parentElement.classList.toggle('up', !!el.title.textContent)
     $('#ending').hidden = !ending
     if (ending) put($('#ending'), `New version in ${Math.floor(ending / 60)}:${String(ending % 60).padStart(2, '0')}. Everybody starts over, and you rejoin automatically.`)
-    fill($('#notes'), notes, ([k, s]) => { const p = document.createElement('p'); p.className = k; p.textContent = s; return p })
-    fill($('#lords'), lords, ([k, n, r, p, human]) => { const li = document.createElement('li'); li.className = `${k} ${r}${+human ? ' human' : ''}`; for (const s of [n, p]) { const i = document.createElement('span'); i.textContent = s; li.append(i) } return li })
+    fill($('#notes'), notes, ([k, s]) => { const p = document.createElement('p'); p.className = k; write(p, s); return p })
+    fill($('#lords'), lords, ([k, n, r, p]) => { const li = document.createElement('li'); li.className = `${k} ${r}`; for (const s of [n, p]) { const i = document.createElement('span'); write(i, s); li.append(i) } return li })
   }
   names()
   company()

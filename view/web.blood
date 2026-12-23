@@ -242,7 +242,7 @@ pub fn view_words(handle: u64, mut out: [u8]) -> u32 {
     for k in 0..5u64 {
         let l = v.board[k]
         if l.id == royale.hell.NOBODY { continue }
-        s.push("${if l.id == v.id { "lord-me" } else { "lord" }}\t${v.title_of(l.id)}\t${royale.hell.rank_name(l.rank)}\t${l.power.to_u64()}\t${if v.human(l.id) { "1" } else { "0" }}\n")
+        s.push("${if l.id == v.id { "lord-me" } else { "lord" }}\t${v.title_of(l.id)}\t${royale.hell.rank_name(l.rank)}\t${l.power.to_u64()}\n")
     }
     let b: [u8] = std.bytes.of_str(s).view_of()
     copy(b, mut out)

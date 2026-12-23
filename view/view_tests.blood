@@ -307,3 +307,20 @@ test "the page looks through the eyes the arena gives it" {
     for _ in 0..60u64 { p.tick() }
     assert !p.view.watching() && p.view.me.life == 2 && p.view.name(p.eye.id) == "you"
 }
+
+test "a mark tells demons nobody plays from people, and beasts need none" {
+    let p = meet(400, 0)
+    let bea = p.world.join("Bea") ?? 0
+    for _ in 0..60u64 { p.tick() }
+    assert p.view.title_of(bea) == "Bea" && p.view.title_of(p.eye.id) == "you"
+    let bots: u64 = 0
+    for i in 0..400u32 {
+        if i == bea || i == p.eye.id { continue }
+        let bot = p.world.souls[i.to_u64()].kind == royale.hell.DEMON
+        if bot { bots += 1 }
+        assert p.view.title_of(i) == (if bot { "⚙${p.world.name(i)}" } else { p.world.name(i) })
+    }
+    assert bots > 20
+    // The mark can't be put in a name.
+    assert !royale.hell.decent("⚙Ann").contains("⚙")
+}

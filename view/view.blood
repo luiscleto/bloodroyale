@@ -160,8 +160,13 @@ fn View.name(v: View, id: u32) -> str {
 /// Whether a person plays it. Only they have names of their own.
 fn View.human(v: View, id: u32) -> bool { id.to_u64() < v.names.len() && v.names[id.to_u64()].len() > 0 }
 
-/// A name, and what a person is among demons.
-fn View.title_of(v: View, id: u32) -> str { if id != v.id && v.human(id) { "${v.name(id)} the human" } else { v.name(id) } }
+/// Whether it could be a person, and isn't. Beasts nobody mistakes for one.
+fn View.bot(v: View, id: u32) -> bool {
+    id != v.id && id.to_u64() < v.names.len() && !v.human(id) && royale.hell.kind_of(id.to_u64(), v.souls) == royale.hell.DEMON
+}
+
+/// A name, after a mark if a machine plays it. The page draws the mark, and no person's name can hold one.
+fn View.title_of(v: View, id: u32) -> str { if v.bot(id) { "⚙${v.name(id)}" } else { v.name(id) } }
 
 fn View.say(mut v: View, move title: str, move sub: str, secs: f32) {
     v.title = move title
