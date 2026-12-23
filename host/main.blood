@@ -24,6 +24,8 @@ pub struct Config {
     pub password: str = ""
     /// Whoever knows it may throw people out. Empty to have one made up.
     pub owner: str = ""
+    /// The key was made up here, so it has to be shown.
+    pub owner_made: bool = false
     /// How many rooms in other people's browsers to introduce people to. 0 for none.
     pub rooms: u64 = 200
 }
@@ -185,20 +187,21 @@ priv fn make_key() -> str needs { std.sys.Random, std.sys.Clock } {
     out.to_str() ?? ""
 }
 
-priv fn load_hall(path: str) -> royale.hell.Hall needs { std.sys.Fs, std.sys.Stdio } {
+/// None if there is a file but it can't be read: starting without it would lose it when the next god is written down.
+priv fn load_hall(path: str) -> Option<royale.hell.Hall> needs { std.sys.Fs, std.sys.Stdio } {
     try {
-        royale.hell.Hall.decode(std.sys.Fs.read_text(path)?)
+        .Some(royale.hell.Hall.decode(std.sys.Fs.read_text(path)?))
     } catch {
-        std.sys.IoError { kind: std.sys.IoKind.NotFound, .. } => royale.hell.Hall {}
+        std.sys.IoError { kind: std.sys.IoKind.NotFound, .. } => .Some(royale.hell.Hall {})
         std.sys.IoError { .. } | std.Malformed { .. } => {
-            eprintln("warning: could not read hall '$path', starting empty")
-            royale.hell.Hall {}
+            eprintln("error: there is a hall at '$path' but it can't be read. Mend it or move it away.")
+            .None
         }
     }
 }
 
 priv fn save_hall(path: str, hall: royale.hell.Hall) needs { std.sys.Fs, std.sys.Stdio } {
-    let encoded = hall.encode()
+    let encoded = hall.file()
     if (try std.sys.Fs.write_atomic(path, std.bytes.of_str(encoded).view_of())) is .Err(_) {
         eprintln("warning: could not write hall '$path', continuing")
     }
@@ -1021,7 +1024,10 @@ priv fn run_server(cfg: Config)
         }
     }
 
-    let hall = load_hall(cfg.hall_path)
+    let .Some(hall) = load_hall(cfg.hall_path) else {
+        std.os.exit(1)
+        return
+    }
     let world = royale.hell.World.new(random_seed(), cfg.souls)
     world.show_hall(hall.clone())
     // The war is under way before anybody arrives.
@@ -1057,7 +1063,7 @@ priv fn run_server(cfg: Config)
     let more_accept = false
 
     println("http://${bind_ip.text()}:$bound_port/")
-    println("owner's key: ${cfg.owner} (say /owner ${cfg.owner} in the arena)")
+    if cfg.owner_made { println("owner's key: ${cfg.owner} (say /owner ${cfg.owner} in the arena)") }
 
     while running {
         let now = std.sys.Clock.now()
@@ -1214,7 +1220,10 @@ priv fn run_server(cfg: Config)
 pub fn main() {
     provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
         let cfg = parse_config()
-        if cfg.owner.len() == 0 { cfg.owner = make_key() }
+        if cfg.owner.len() == 0 {
+            cfg.owner = make_key()
+            cfg.owner_made = true
+        }
         run_server(cfg)
     }
 }

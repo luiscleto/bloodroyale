@@ -3,7 +3,8 @@ namespace royale.hell
 
 pub struct God { pub name: str, pub when: u64 = 0, pub secs: u64 = 0, pub kills: u32 = 0, pub souls: u64 = 0, pub blood: u64 = 0 }
 
-pub struct Hall { pub gods: Vec<God> = [] }
+/// `strange` is lines of its file that make no sense here, such as a newer version's. They are kept, not shown.
+pub struct Hall { pub gods: Vec<God> = [], pub strange: Vec<str> = [] }
 
 /// `when` is in seconds since 1970.
 pub fn Hall.add(mut h: Hall, a: Ascent, when: u64) {
@@ -19,15 +20,21 @@ pub fn Hall.encode(h: Hall) -> str {
     out
 }
 
-/// Skips lines that make no sense.
+/// What to save: the gods, then whatever wasn't understood.
+pub fn Hall.file(h: Hall) -> str {
+    let out = h.encode()
+    for line in h.strange { out.push("$line\n") }
+    out
+}
+
 pub fn Hall.decode(text: str) -> Hall {
     let h = Hall {}
     let from: u64 = 0
-    for i in 0..text.len() {
-        if text.byte(i) != 10 { continue }
+    for i in 0..=text.len() {
+        if i < text.len() && text.byte(i) != 10 { continue }
         let line: view str = text[from..i]
         from = i + 1
-        if god_of(line) is .Some(g) { h.gods.push(g) }
+        if god_of(line) is .Some(g) { h.gods.push(g) } else if line.len() > 0 { h.strange.push(line.to_owned()) }
     }
     h
 }

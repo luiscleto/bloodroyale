@@ -110,7 +110,10 @@ test "the hall keeps its gods, newest first, and forgives a spoilt file" {
     let h = Hall {}
     h.add(Ascent { name: "Ann", secs: 4000, kills: 900, souls: 1000, blood: 7000.0 }, 100)
     h.add(Ascent { name: "Bo of the Pit", secs: 5000, kills: 800, souls: 3000, blood: 6700.0 }, 200)
-    let again = Hall.decode("not a god\n${h.encode()}7 7\n\n")
+    let again = Hall.decode("not a god\n${h.encode()}7 7\n\n300 1 2 3 4 Last")
+    let last = again.gods.pop()?
+    assert last.name == "Last" && last.when == 300
+    assert again.file() == "${h.encode()}not a god\n7 7\n"
     assert again.gods.len() == 2
     assert again.gods[0].name == "Bo of the Pit" && again.gods[0].when == 200
     assert again.gods[1].name == "Ann" && again.gods[1].kills == 900

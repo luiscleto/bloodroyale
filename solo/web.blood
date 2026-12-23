@@ -183,7 +183,7 @@ pub fn solo_thrown(handle: u64) -> u32 {
 pub fn solo_hall(handle: u64, mut out: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<Solo>(handle) else { return 0 }
     defer { std.hot.box_put<Solo>(handle, move s) }
-    let text = s.hall.encode()
+    let text = s.hall.file()
     let b: [u8] = std.bytes.of_str(text).view_of()
     copy(b, mut out)
 }
