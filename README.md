@@ -57,7 +57,7 @@ There are three ways to play, all from [the page](https://cleto.dev/bloodroyale/
 |---|---|---|
 | **Descend** | your browser | you alone |
 | **Open a room** | your browser, for as long as the tab is open | you and some friends: you get a link to send them |
-| **Join** a server | somebody's machine | hundreds, day and night |
+| **Join** a server, like [bloodroyale.cleto.dev](https://bloodroyale.cleto.dev) | somebody's machine | hundreds, day and night |
 
 A room can have a password and a limit on players, and can be left out of the public list. Players connect to its host directly, so they can find out each other's internet addresses, and a few networks don't allow it. Rooms need a server to list them and introduce people: a page handed out by a server uses that server. **Watch** shows you either one without taking part, and you can join in whenever you like.
 
