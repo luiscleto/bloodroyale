@@ -115,9 +115,14 @@ function go(to) {
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const status = s => put($('#here'), s)
 function begin() { localStorage.royaleName = $('#name').value.trim(); sound.start(); $('#fail').hidden = true }
+// Fullscreen falls back to the phone's own rotation setting, so the way it was held is kept. Only a fullscreen page may; iPhones have neither.
+async function widen() {
+  const held = innerWidth > innerHeight ? 'landscape' : 'portrait'
+  try { await document.documentElement.requestFullscreen(); await screen.orientation.lock(held) } catch {}
+}
 function dive() {
   go('play')
-  if (phone) document.documentElement.requestFullscreen?.().catch(() => {}); else $('#hell').requestPointerLock?.()?.catch?.(() => {})
+  if (phone) widen(); else $('#hell').requestPointerLock?.()?.catch?.(() => {})
 }
 const first = (watch, password) => { const name = $('#name').value.trim(); return [...password ? [tell(6, password)] : [], ...watch ? [tell(3, name)] : [join(name), dressed()]] }
 // Comes in, or changes from a watcher into a demon.
