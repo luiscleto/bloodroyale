@@ -44,6 +44,8 @@ fn Clay.lump(mut c: Clay, stuff: u32, egg: bool, x: f32, y: f32, z: f32, hx: f32
 }
 
 /// A curved spike of `n` lumps from one point towards another, bending by `(bx, by, bz)`.
+// Kept out of its callers: dozens of its loops in a row crash LLVM 22 and 23 (llvm/llvm-project#227664), as Blood 0.0.21 lays the page out.
+@inline(never)
 fn Clay.spike(mut c: Clay, stuff: u32, x: f32, y: f32, z: f32, dx: f32, dy: f32, dz: f32, bx: f32, by: f32, bz: f32, wide: f32) {
     let n: u64 = 9
     for k in 0..n {

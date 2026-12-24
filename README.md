@@ -84,7 +84,7 @@ Enter opens the chat when others are around. Nothing said is kept. A basic filte
 
 ## Host an arena
 
-Needs Blood 0.0.19 and `wasm-ld` (package `lld`). With 0.0.21 the tests and the server build too, but linking the page crashes `lld` 23.
+Needs Blood 0.0.19 and `wasm-ld` (package `lld`). It builds and passes its tests with 0.0.21 as well.
 
 ```sh
 ./build.sh                                               # the page
