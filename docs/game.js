@@ -9,6 +9,8 @@ import { called, isFrame, plain, some } from './guard.js'
 
 const $ = s => document.querySelector(s), ask = new URLSearchParams(location.search)
 const phone = matchMedia('(pointer: coarse)').matches
+// What is said of keys, for whoever has none.
+const touched = s => phone ? s.replace(/: right click$/, ': press wave').replace(/: E$/, ': press slam') : s
 const TICK = 1 / 30
 const b = await wake('view.wasm')
 let view = 0n, paint
@@ -433,7 +435,7 @@ function hud(t) {
     ending = ''
     for (const line of now.split('\n')) {
       const [k, ...v] = line.split('\t')
-      if (el[k]) put(el[k], v[0])
+      if (el[k]) put(el[k], k === 'sub' ? touched(v[0]) : v[0])
       else if (k === 'ending') ending = v[0]
       else if (k === 'note' || k === 'mine') notes.push([k, v[0]])
       else if (k.startsWith('lord')) lords.push([k, ...v])
@@ -489,7 +491,7 @@ const dress = dresser($('#dress'), {
   // Rather not.
   back() { dress.close(); next = null; if (came === 'menu' && arena.kind === 'host') home(); else go(came) }
 })
-const held = () => { document.querySelectorAll('.who').forEach(e => put(e, !dress.chosen ? 'choose your demon' : `${dress.name}, with ${/^[aeiou]/i.test(dress.arm) ? 'an' : 'a'} ${dress.arm.toLowerCase()}: change`)); $('#thumbs [data-push="1"]').textContent = dress.arm.split(' ').at(-1); put($('#armed'), dress.arm.toLowerCase()) }
+const held = () => { document.querySelectorAll('.who').forEach(e => put(e, !dress.chosen ? 'choose your demon' : `${dress.name}, with ${/^[aeiou]/i.test(dress.arm) ? 'an' : 'a'} ${dress.arm.toLowerCase()}: change`)); const arm = dress.arm.split(' ').at(-1), push = $('#thumbs [data-push="1"]'); push.textContent = arm; push.style.fontSize = arm.length > 7 ? '15px' : ''; put($('#armed'), dress.arm.toLowerCase()) }
 document.querySelectorAll('.who').forEach(e => { e.onclick = () => { came = state; go('dress'); dress.open() } })
 held()
 
