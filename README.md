@@ -66,13 +66,14 @@ A behemoth's death is shared like any other, so bring friends, or let the crowd 
 
 ## Play
 
-There are three ways to play, all from [the page](https://cleto.dev/bloodroyale/):
+There are four ways to play, all from [the page](https://cleto.dev/bloodroyale/):
 
 | | Runs in | Good for |
 |---|---|---|
-| **Descend** | your browser | you alone |
+| **Descend** | the public arena at [bloodroyale.cleto.dev](https://bloodroyale.cleto.dev), or your browser if it can't be reached | hundreds, day and night |
+| **Play alone** | your browser | you alone |
 | **Open a room** | your browser, for as long as the tab is open | you and some friends: you get a link to send them |
-| **Join** a server, like [bloodroyale.cleto.dev](https://bloodroyale.cleto.dev) | somebody's machine | hundreds, day and night |
+| **Join** another server | somebody's machine | whoever is there |
 
 A room can have a password and a limit on players, and can be left out of the public list. Players connect to its host directly, so they can find out each other's internet addresses, and a few networks don't allow it. Rooms need a server to list them and introduce people: a page handed out by a server uses that server. **Watch** shows you either one without taking part, and you can join in whenever you like.
 

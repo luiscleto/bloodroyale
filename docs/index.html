@@ -37,6 +37,7 @@ h1, h2, .big { font-family: Anton, Impact, sans-serif; font-weight: 400; text-tr
 #menu h1 { font-size: clamp(60px, min(15vw, 27vh), 210px); line-height: .84; color: var(--red); margin-top: auto; text-shadow: 0 0 60px #e01a1466 }
 #menu h1 span { display: block; color: var(--bone); text-shadow: none }
 #menu .say { max-width: 46ch; margin: 22px 0 26px; font-size: 15px }
+.invited #fight { display: none }
 form, .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: stretch; max-width: 560px; margin-bottom: 10px }
 input { flex: 1 1 200px; min-width: 0; background: #1a0607d9; border: 1px solid #6b2620; padding: 12px 14px; font-size: 16px; user-select: text; -webkit-user-select: text }
 input::placeholder { color: #a07a6c }
@@ -217,8 +218,8 @@ dialog p { margin: 10px 0 16px; color: var(--dim) }
 <main id="menu">
   <h1>Blood<span>Royale</span></h1>
   <p class="say">Kill, and drink what they were. Their bodies become the hills you fight on. Drink enough and you become a god, if the rest of Hell lets you.</p>
-  <div class="row"><input id="name" maxlength="16" placeholder="your name" autocomplete="off" spellcheck="false" aria-label="Your name"><button id="alone" class="main">Descend</button><button id="look">watch</button></div>
-  <div class="row"><button class="who"></button></div>
+  <div class="row"><input id="name" maxlength="16" placeholder="your name" autocomplete="off" spellcheck="false" aria-label="Your name"><button id="fight" class="main">Descend</button><button id="alone">play alone</button></div>
+  <div class="row"><button class="who"></button><button id="look">watch</button></div>
   <form id="enter"><input id="where" placeholder="a room's link, or hell.example.com" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="Room or arena"><button>join</button><button value="watch">watch it</button><button type="button" id="host" hidden>open a room</button></form>
   <div id="here" role="status"></div>
   <ul id="rooms" aria-label="Open arenas"></ul>

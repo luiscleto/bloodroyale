@@ -226,6 +226,8 @@ function place(s) {
 }
 
 const ask1 = (url, ms = 4000) => fetch(url, { signal: AbortSignal.timeout(ms), credentials: 'omit' }).then(r => r.ok ? r.json() : null).catch(() => null)
+// The public arena, while it lets anybody in.
+let pit = null
 async function list() {
   if (here === undefined && !given) return
   const at = meets()
@@ -234,6 +236,7 @@ async function list() {
   const [mine, all] = await Promise.all([ask1(`${site(at)}/arena.json`), ask1(`${site(at)}/rooms.json`)])
   const far = await Promise.all(some(all?.arenas, 30).filter(a => typeof a === 'string' && a !== at).map(async a => [a, await ask1(`${site(a)}/arena.json`)]))
   if (at !== meets()) return
+  pit = mine?.version === SPEAKS && !mine.locked && mine.players < mine.most ? at : null
   const rows = [[at, mine], ...far].filter(([, a]) => a && a.most).map(([where, a]) => ({ ...a, where, kind: 'server' })).concat(some(all?.rooms, 300).map(r => ({ ...r, where: r.code, kind: 'room' })))
   fill($('#rooms'), rows, r => {
     const li = document.createElement('li'), go = document.createElement('button'), look = document.createElement('button'), what = document.createElement('span'), name = document.createElement('b')
@@ -494,7 +497,15 @@ held()
 // -----
 $('#name').value = localStorage.royaleName ?? ''
 $('#alone').onclick = () => asMe(() => descend())
-$('#look').onclick = () => descend('', true)
+$('#look').onclick = () => descend(pit, true)
+// Among others if there is a way in, else alone.
+$('#fight').onclick = () => asMe(async () => {
+  if (!pit) { status('looking for the public arena...'); await known; await list(); status('') }
+  if (state === 'play') return
+  const at = pit
+  descend(at)
+  if (!at) fail('The public arena can\'t be reached. You are alone with the demons.')
+})
 $('#enter').onsubmit = e => { e.preventDefault(); const a = $('#where').value.trim(); if (a) e.submitter?.value === 'watch' ? descend(a, true) : asMe(() => descend(a)); else $('#where').focus() }
 document.querySelectorAll('.hall').forEach(e => { e.onclick = hall })
 $('#back').onclick = () => { go('play'); if (!phone) $('#hell').requestPointerLock?.()?.catch?.(() => {}) }
@@ -522,7 +533,7 @@ const link = location.hash
 home()
 if (wanted || invited) history.replaceState(null, '', link)
 requestAnimationFrame(frame)
-ask1('arena.json').then(a => { here = a?.most ? a : null; if (here) { if (!wanted && !invited) $('#where').value = location.host } list() })
+const known = ask1('arena.json').then(a => { here = a?.most ? a : null; if (here) { if (!wanted && !invited) $('#where').value = location.host } list() })
 const back = JSON.parse(sessionStorage.royaleBack ?? 'null')
 delete sessionStorage.royaleBack
 if (back && back.by > Date.now()) {

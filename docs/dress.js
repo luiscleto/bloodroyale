@@ -72,7 +72,7 @@ export function dresser(box, { pack, mirror, done, back }) {
   return {
     get chosen() { return chosen }, leave() { (chosen ? ok : out).click() },
     get guise() { return pack(look) }, get arm() { return ARMS[look[0]][0] },
-    get name() { return DEMONS.find(d => d[2].every((x, i) => x === look[i]))?.[0] ?? `a ${HIDES[look[1]][0]} demon` },
+    get name() { return DEMONS.find(d => d[2].every((x, i) => x === look[i]))?.[0] ?? `${/^[aeiou]/i.test(HIDES[look[1]][0]) ? 'an' : 'a'} ${HIDES[look[1]][0]} demon` },
     open() { open = true; out.hidden = chosen; box.scrollTop = 0; show() }, close() { if (open) { open = false; mirror(0, 0, 0, 0, 0) } }
   }
 }
