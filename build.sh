@@ -1,9 +1,8 @@
 #!/bin/sh
-# Builds the page's WebAssembly into docs/. Needs blood 0.0.19 and wasm-ld (package lld). 0.0.21 builds it too.
+# Builds the page's WebAssembly into docs/. Needs blood 0.0.23 and wasm-ld (package lld).
 set -e
 cd "$(dirname "$0")"
 command -v wasm-ld >/dev/null || { echo "build.sh: wasm-ld is missing; install lld" >&2; exit 1; }
-# BLOOD_CPU=generic, which `blood test` may need on Linux, crashes the WebAssembly backend in 0.0.19.
-unset BLOOD_CPU
+# Without --lto full the world runs slower: https://github.com/anomalyco/blood/issues/3423
 blood check
-for p in view solo din; do blood build $p --cdylib --opt 3 --target wasm32-unknown-unknown -o docs/$p.wasm; done
+for p in view solo din; do blood build $p --cdylib --opt 3 --lto full --target wasm32-unknown-unknown -o docs/$p.wasm; done

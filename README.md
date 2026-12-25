@@ -85,12 +85,12 @@ Enter opens the chat when others are around. Nothing said is kept. A basic filte
 
 ## Host an arena
 
-Needs Blood 0.0.19 and `wasm-ld` (package `lld`). It builds and passes its tests with 0.0.21 as well.
+Needs Blood 0.0.23 and `wasm-ld` (package `lld`).
 
 ```sh
-./build.sh                                               # the page
-blood build royale.host.main --release -o bloodroyale    # the server
-./bloodroyale --name "My Hell"                           # http://127.0.0.1:8666, this machine only
+./build.sh                                                        # the page
+blood build royale.host.main --release --lto full -o bloodroyale  # the server
+./bloodroyale --name "My Hell"                                    # http://127.0.0.1:8666, this machine only
 ```
 
 | Flag | Default | |
