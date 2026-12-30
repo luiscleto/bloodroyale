@@ -85,7 +85,7 @@ Enter opens the chat when others are around. Nothing said is kept. A basic filte
 
 ## Host an arena
 
-Needs Blood 0.0.26 and `wasm-ld` (package `lld`).
+Needs Blood 0.0.28 and `wasm-ld` (package `lld`).
 
 ```sh
 ./build.sh                                                        # the page
